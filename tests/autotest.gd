@@ -125,6 +125,8 @@ func _process(delta: float) -> void:
 			_drive_looks(s, delta)
 		elif scenario == "moon":
 			_drive_moon(s, delta)
+		elif scenario == "chain":
+			_drive_chain(s, delta)
 		else:
 			_drive(s, delta)
 	if _t > 200.0:
@@ -668,6 +670,329 @@ func _drive_moon(s: Node, delta: float) -> void:
 				_log.append("end: moon=%s can_travel='%s' %s" % [Game.moon, s._can_travel(), _factory_line(f)])
 				_go("done")
 				_report(s)
+
+
+# ================================================================ full chain
+var _chain := {}         ## role name -> cell
+var _chain_next := 0.0
+var _printed := 0
+var _belt_to := {}      ## belt cell -> machine its line ends at
+
+func _drive_chain(s: Node, delta: float) -> void:
+	_state_t += delta
+	if Engine.get_process_frames() % 300 == 0:
+		print("[chain] state=%s t=%.1f planet=%s log=%d" % [_state, _state_t, s.planet_id, _log.size()])
+		while _printed < _log.size():
+			print("[chainlog] " + _log[_printed])
+			_printed += 1
+	if s.planet_id != "umbra":
+		if role == "host" and _state != "crashing" and s.avatars.size() >= 2 and _state_t > 3.0:
+			_go("crashing")
+			s._debug("moon")
+		return
+	if _state == "crashing" or _state == "wait":
+		_go("c_arrived")
+	var f: Factory = s.factory
+	if role != "host":
+		if _state_t > 20.0 and _state != "done":
+			_go("done")
+			_report(s)
+		return
+	match _state:
+		"c_arrived":
+			if _state_t > 5.0:
+				for k in FactoryData.RAW + FactoryData.MADE:
+					Game.bank[k] = 999
+				_chain_build(s, f)
+				s.targets[Net.my_id] = Hex.to_world(s.world.pad_cell)
+				s.expedition._start()
+				_go("c_run")
+		"c_run":
+			if _state_t > _chain_next:
+				_chain_next += 20.0
+				_log.append("t=%3d phase=%s liquid=%.2f %s" % [int(_state_t), Expedition.Phase.keys()[s.expedition.phase], s.world.liquid_level, _chain_line(f)])
+			if _state_t > 170.0 or not s.expedition.is_running():
+				for k in ["Y", "R"]:
+					if _chain.has(k):
+						var cc: Vector2i = _chain[k]
+						for n in Hex.neighbors(cc):
+							var nb := f.sim.at(n)
+							if not nb.is_empty():
+								_log.append("  near %s %s: %s %s dir=%d ahead=%s items=%s out=%s" % [k, cc, n, nb.type, int(nb.dir), FactorySim.ahead(nb), nb.items, nb.out])
+				_log.append("END t=%d running=%s produced=%s lost=%d sunseed_bank=%d" % [int(_state_t), s.expedition.is_running(), f.sim.produced, f.sim.lost, int(Game.bank.get("sunseed", 0)) - 999])
+				_go("done")
+				_report(s)
+
+
+func _chain_line(f: Factory) -> String:
+	var a := []
+	for k in ["F1", "F2", "SI", "L1", "L2", "S1", "S2", "K", "P", "G", "R", "Y"]:
+		if not _chain.has(k):
+			continue
+		var b := f.sim.at(_chain[k])
+		if b.is_empty():
+			a.append("%s:gone" % k)
+			continue
+		a.append("%s:%s%s%s" % [k, FactorySim.St.keys()[int(b.st)].left(4), "~" if f.world.is_flooded(b.cell) else "", b.inbuf if not b.inbuf.is_empty() else ""])
+	return "pwr %d/%d made=%s | %s" % [roundi(f.sim.supply), roundi(f.sim.demand), f.sim.produced, " ".join(a)]
+
+
+func _at_place(s: Node, f: Factory, type: String, c: Vector2i, d := 0) -> bool:
+	s.targets[Net.my_id] = Hex.to_world(c)
+	var e := f.place_error(type, c, Hex.to_world(c))
+	if e != "":
+		_log.append("  cannot place %s at %s: %s" % [type, c, e])
+		return false
+	f._host_place(Net.my_id, type, c, d)
+	return not f.sim.at(c).is_empty()
+
+
+func _is_pusher(b: Dictionary) -> bool:
+	return not b.is_empty() and b.type != "belt" and b.type != "solar" and b.type != "hub"
+
+
+func _lvl(s: Node, c: Vector2i) -> int:
+	return int(s.world.tiles[c].level) if s.world.tiles.has(c) else 0
+
+
+## A machine site needs all six neighbours free (so no stray belt can touch it).
+func _site_ok(s: Node, f: Factory, type: String, m: Vector2i, except: Dictionary) -> bool:
+	if Hex.distance(m, s.world.pad_cell) < 2 or f.place_error(type, m, Hex.to_world(m)) != "":
+		return false
+	for n in Hex.neighbors(m):
+		if except.has(n):
+			continue
+		var b := f.sim.at(n)
+		if b.is_empty() or b.type == "solar" or b.type == "hub":
+			continue
+		if b.type != "belt":
+			return false
+		# A passing belt is fine; a line START would pick up this machine's output.
+		if FactorySim.ahead(b) == m or Hex.distance(FactorySim.ahead(b), m) == 2:
+			return false
+	return true
+
+
+## Dijkstra from beside `src`. If `dst` is a cell: end beside it. If `new_type` is set:
+## choose the best free site for a new machine of that type and end beside it.
+## Belts never run beside any machine other than src (and dst, for the last belt).
+func _chain_route(s: Node, f: Factory, src: Vector2i, dst: Vector2i, name: String, new_type := "", pick := 0) -> Dictionary:
+	var dst_is_hub: bool = f.sim.at(dst).get("type", "") == "hub"
+	var to_y: bool = _chain.has("Y") and (dst == _chain["Y"] or _belt_to.get(dst, Vector2i(9999, 9999)) == _chain["Y"])
+	var belt_ok := func(c: Vector2i, _end_at: Vector2i) -> bool:
+		if f.place_error("belt", c, Hex.to_world(c)) != "":
+			return false
+		# The synthesizer's sides are kept for the lines that feed it.
+		return to_y or not _chain.has("Y") or Hex.distance(c, _chain["Y"]) > 1
+	var tail_ok := func(c: Vector2i, nxt: Vector2i) -> bool:
+		# A belt moving away from a machine collects its output: only src may do that.
+		for q in Hex.neighbors(c):
+			if q != src and _is_pusher(f.sim.at(q)) and Hex.distance(nxt, q) == 2:
+				return false
+		return true
+	var cost := {}
+	var prev := {}
+	var open := []
+	for n in Hex.neighbors(src):
+		if belt_ok.call(n, dst):
+			cost[n] = 1.0 + (2.0 if _lvl(s, n) < 3 else 0.0)
+			prev[n] = n
+			open.append(n)
+	var best_end := Vector2i(9999, 9999)
+	var best_site := Vector2i(9999, 9999)
+	var best_score := 1e9
+	var cands := []
+	var done := {}
+	while not open.is_empty():
+		open.sort_custom(func(x, y): return cost[x] < cost[y])
+		var cur: Vector2i = open.pop_front()
+		if done.has(cur):
+			continue
+		done[cur] = true
+		if new_type == "" and cost[cur] >= best_score:
+			break
+		# Can the line end here?
+		var seed: bool = prev[cur] == cur
+		if new_type == "":
+			if Hex.distance(cur, dst) == 1 and (not seed or Hex.distance(dst, src) == 2) and tail_ok.call(cur, dst):
+				best_end = cur
+				best_site = dst
+				best_score = cost[cur]
+				break
+			var joined := false
+			for jb in Hex.neighbors(cur):
+				var jbb := f.sim.at(jb)
+				if jbb.get("type", "") != "belt" or not _belt_to.has(jb):
+					continue
+				if _belt_to.get(jb, Vector2i(9999, 9999)) == dst and FactorySim.ahead(jbb) != cur and (not seed or Hex.distance(jb, src) == 2) and tail_ok.call(cur, jb):
+					best_end = cur
+					best_site = jb
+					best_score = cost[cur]
+					joined = true
+					break
+			if joined:
+				break
+		else:
+			for m in Hex.neighbors(cur):
+				if seed and Hex.distance(m, src) != 2:
+					continue
+				if m == src or not tail_ok.call(cur, m) or not _site_ok(s, f, new_type, m, { cur: true }):
+					continue
+				# The new machine must not sit beside a belt of this line that moves away from it.
+				var bad := m == src
+				var w := cur
+				while prev[w] != w:
+					var pw: Vector2i = prev[w]
+					if Hex.distance(pw, m) == 1 and Hex.distance(w, m) == 2:
+						bad = true
+					w = pw
+				if bad:
+					continue
+				var sc: float = cost[cur] + 4.0 * maxi(0, 4 - _lvl(s, m)) + 1.0 * Hex.distance(m, _chain.get("Y", f.hub_cell))
+				cands.append([sc, cur, m])
+		if not belt_ok.call(cur, Vector2i(9999, 9999)):
+			continue
+		for n in Hex.neighbors(cur):
+			if done.has(n) or not belt_ok.call(n, dst):
+				continue
+			if seed and Hex.distance(n, src) != 2:
+				continue
+			if not tail_ok.call(cur, n):
+				continue
+			var nc: float = cost[cur] + 1.0 + (2.0 if _lvl(s, n) < 3 else 0.0)
+			if nc < float(cost.get(n, 1e9)):
+				cost[n] = nc
+				prev[n] = cur
+				open.append(n)
+	if new_type != "":
+		cands.sort_custom(func(x, y): return x[0] < y[0])
+		var seen := {}
+		var uniq := []
+		for c in cands:
+			if not seen.has(c[2]):
+				seen[c[2]] = true
+				uniq.append(c)
+		if pick < uniq.size():
+			best_end = uniq[pick][1]
+			best_site = uniq[pick][2]
+	if best_end.x == 9999:
+		if pick == 0:
+			_log.append("  ROUTE FAILED %s from %s" % [name, src])
+		return {}
+	var placed := []
+	if new_type != "":
+		if not _at_place(s, f, new_type, best_site):
+			return {}
+		placed.append(best_site)
+	var path := [best_end]
+	while prev[path[0]] != path[0]:
+		path.push_front(prev[path[0]])
+	var final_dst: Vector2i = _belt_to.get(best_site, best_site)
+	for i in path.size():
+		var to: Vector2i = path[i + 1] if i + 1 < path.size() else best_site
+		_at_place(s, f, "belt", path[i], FactorySim.dir_to(path[i], to))
+		_belt_to[path[i]] = final_dst
+		placed.append(path[i])
+	var lv := []
+	for c in path:
+		lv.append(_lvl(s, c))
+	_log.append("  route %s: %d belts, levels %s -> %s at %s L%d" % [name, path.size(), lv, new_type if new_type != "" else ("merge" if final_dst != best_site else "existing"), best_site, _lvl(s, best_site)])
+	return { "site": best_site, "cells": placed }
+
+
+func _chain_drill(s: Node, f: Factory, ore: String, name: String) -> bool:
+	var best := Vector2i(9999, 9999)
+	var bs := 1e9
+	for c in f._deposits:
+		if f._deposits[c] != ore or not _site_ok(s, f, "drill", c, {}):
+			continue
+		var sc := Hex.distance(c, f.hub_cell) - 1.5 * _lvl(s, c)
+		if sc < bs:
+			bs = sc
+			best = c
+	if best.x == 9999 or not _at_place(s, f, "drill", best):
+		_log.append("  no %s deposit for %s" % [ore, name])
+		return false
+	_chain[name] = best
+	_log.append("  %s drill at %s level %d" % [name, best, _lvl(s, best)])
+	return true
+
+
+## Link a -> b. With new_type, b is a new machine; `then` is where b must feed next,
+## so sites are tried (best first) until that next line also fits.
+func _link(s: Node, f: Factory, a: String, b: String, new_type := "", then := "") -> bool:
+	if not _chain.has(a):
+		return false
+	if new_type == "":
+		if _chain.has(b):
+			return not _chain_route(s, f, _chain[a], _chain[b], "%s->%s" % [a, b]).is_empty()
+		return false
+	for k in 12:
+		var r := _chain_route(s, f, _chain[a], Vector2i(9999, 9999), "%s->%s" % [a, b], new_type, k)
+		if r.is_empty():
+			return false
+		_chain[b] = r.site
+		if then == "" or not _chain.has(then):
+			return true
+		var r2 := _chain_route(s, f, r.site, _chain[then], "%s->%s" % [b, then])
+		if not r2.is_empty():
+			return true
+		_log.append("  ...undo %s site %s" % [b, r.site])
+		for c in r.cells:
+			s.targets[Net.my_id] = Hex.to_world(c)
+			f._host_remove(Net.my_id, c)
+			_belt_to.erase(c)
+		_chain.erase(b)
+	return false
+
+
+const CHAIN_PLANS := [
+	[["L1", "R", "refinery", "Y"], ["F1", "S1", "smelter", ""], ["S1", "P", "press", "Y"], ["F2", "S2", "smelter", ""], ["S2", "G", "grinder", "Y"], ["SI", "K", "kiln", "G"], ["L2", "R", "", ""]],
+	[["F1", "S1", "smelter", ""], ["S1", "P", "press", "Y"], ["L1", "R", "refinery", "Y"], ["F2", "S2", "smelter", ""], ["S2", "G", "grinder", "Y"], ["SI", "K", "kiln", "G"], ["L2", "R", "", ""]],
+	[["F2", "S2", "smelter", ""], ["S2", "G", "grinder", "Y"], ["SI", "K", "kiln", "G"], ["L1", "R", "refinery", "Y"], ["F1", "S1", "smelter", ""], ["S1", "P", "press", "Y"], ["L2", "R", "", ""]],
+	[["L1", "R", "refinery", "Y"], ["F2", "S2", "smelter", ""], ["S2", "G", "grinder", "Y"], ["SI", "K", "kiln", "G"], ["F1", "S1", "smelter", ""], ["S1", "P", "press", "Y"], ["L2", "R", "", ""]],
+]
+
+
+func _chain_build(s: Node, f: Factory) -> void:
+	var w: PlanetWorld = s.world
+	_log.append("hub %s pad %s; tiles=%d deposits=%d" % [f.hub_cell, w.pad_cell, w.tiles.size(), f._deposits.size()])
+	for pi in CHAIN_PLANS.size():
+		# Clear anything a previous attempt left.
+		for c in f.sim.buildings.keys():
+			if f.sim.buildings[c].type != "hub":
+				s.targets[Net.my_id] = Hex.to_world(c)
+				f._host_remove(Net.my_id, c)
+		_chain = { "H": f.hub_cell }
+		_belt_to = {}
+		var ys := Vector2i(9999, 9999)
+		for n in Hex.neighbors(f.hub_cell):
+			if _site_ok(s, f, "synth", n, {}) and (ys.x == 9999 or _lvl(s, n) > _lvl(s, ys)):
+				ys = n
+		if ys.x == 9999 or not _at_place(s, f, "synth", ys):
+			_log.append("no synth site")
+			return
+		_chain["Y"] = ys
+		_chain_drill(s, f, "ferrite", "F1")
+		_chain_drill(s, f, "ferrite", "F2")
+		_chain_drill(s, f, "silica", "SI")
+		_chain_drill(s, f, "lumen", "L1")
+		_chain_drill(s, f, "lumen", "L2")
+		var fails := 0
+		for step in CHAIN_PLANS[pi]:
+			if not _link(s, f, step[0], step[1], step[2], step[3]):
+				fails += 1
+		_log.append("PLAN %d: %d failed links" % [pi, fails])
+		if fails == 0:
+			break
+	var solars := 0
+	for c in w.tiles:
+		if solars >= 13:
+			break
+		if Hex.distance(c, w.pad_cell) >= 2 and _lvl(s, c) >= 3 and Hex.distance(c, _chain.get("Y", c)) > 1 and f.place_error("solar", c, Hex.to_world(c)) == "":
+			if _at_place(s, f, "solar", c):
+				solars += 1
+	_log.append("  solars: %d" % solars)
 
 
 func _find(f: Factory, type: String) -> Dictionary:

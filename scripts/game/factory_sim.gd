@@ -5,11 +5,13 @@ extends RefCounted
 ##
 ## Buildings sit on hex cells. A belt points one way (dir = index into Hex.DIRS).
 ##  - A belt pointing INTO a building feeds it.
-##  - A building pushes its output into any neighbouring belt that is NOT pointing at it
+##  - A building drops its output onto a neighbouring belt that leads AWAY from it (the
+##    belt's next tile is further from the building). Belts running past alongside it, or
+##    pointing into it, never pick up its output.
 ##    (or straight into a neighbouring hub).
 ## Power is one shared grid: if demand beats supply, every machine slows down.
 
-enum St { IDLE, WORKING, FLOODED, NO_POWER, BLOCKED, STARVED, NO_ORE }
+enum St { IDLE, WORKING, FLOODED, NO_POWER, BLOCKED, STARVED, NO_ORE, JAMMED }
 
 ## Item <-> small integer for compact network messages.
 const CODES := ["ferrite", "silica", "helium", "lumen", "plate", "glass", "frame", "lens", "prism", "sunseed"]
@@ -123,7 +125,7 @@ func tick(dt: float) -> void:
 					supply += float(s.gen)
 					b.st = St.WORKING
 				else:
-					b.st = St.STARVED
+					b.st = St.JAMMED if b.get("jam", false) else St.STARVED
 			"drill":
 				if wet:
 					b.st = St.FLOODED
@@ -139,7 +141,8 @@ func tick(dt: float) -> void:
 				elif b.out.size() >= FactoryData.OUT_CAP:
 					b.st = St.BLOCKED
 				elif not _has_inputs(b, s.recipe):
-					b.st = St.STARVED
+					# A belt holding an item this machine never takes jams its input.
+					b.st = St.JAMMED if b.get("jam", false) else St.STARVED
 				else:
 					workers.append(b)
 	for b in workers:
@@ -173,6 +176,8 @@ func tick(dt: float) -> void:
 			continue
 		_push_out(b)
 	# 4) Belts move.
+	for c in buildings:
+		buildings[c].erase("jam")
 	var spacing := 1.0 / FactoryData.BELT_SLOTS
 	for c in buildings:
 		var b: Dictionary = buildings[c]
@@ -193,6 +198,17 @@ func tick(dt: float) -> void:
 				b.items.pop_front()
 			else:
 				b.st = St.BLOCKED
+				_mark_jam(at(ahead(b)), b.items[0][0])
+
+
+func _mark_jam(t: Dictionary, item: String) -> void:
+	if t.is_empty():
+		return
+	var s := FactoryData.spec(t.type)
+	if s.get("kind", "") == "machine" and not s.recipe.in.has(item):
+		t["jam"] = true
+	elif s.get("kind", "") == "generator" and item != s.fuel:
+		t["jam"] = true
 
 
 func _has_inputs(b: Dictionary, recipe: Dictionary) -> bool:
@@ -232,7 +248,7 @@ func _push_out(b: Dictionary) -> void:
 		if n.is_empty() or is_flooded.call(nc):
 			continue
 		var ok := false
-		if n.type == "belt" and ahead(n) != b.cell:
+		if n.type == "belt" and Hex.distance(ahead(n), b.cell) == 2:
 			ok = _belt_take(n, b.out[0])
 		elif n.type == "hub":
 			on_hub.call(b.out[0])

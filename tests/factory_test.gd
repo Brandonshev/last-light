@@ -143,5 +143,96 @@ func _initialize() -> void:
 	mirror.unpack_state(JSON.parse_string(JSON.stringify(st)))
 	_check(mirror.at(Vector2i(0, 0)).st == Sim.St.FLOODED and mirror.supply == sim4.supply, "client mirror matches host state")
 
+	# --- passing belts: a belt running beside a drill (not straight away from it) gets nothing
+	var simp = Sim.new()
+	simp.deposit_at = func(c): return "ferrite" if c == Vector2i(0, 0) else ""
+	simp.make("solar", Vector2i(9, 9))
+	simp.make("drill", Vector2i(0, 0))
+	simp.make("belt", Vector2i(1, 0), 2)           # mid-line belt passing the drill...
+	simp.make("belt", Vector2i(1, 1), 2)           # ...fed by this one
+	_run(simp, 8.0)
+	_check(simp.at(Vector2i(1, 0)).items.is_empty() and simp.at(Vector2i(0, 0)).out.size() >= 2, "belt passing a drill mid-line picks nothing up")
+	simp.make("belt", Vector2i(-1, 0), 4)          # a line leading diagonally away from the drill
+	_run(simp, 3.0)
+	_check(not simp.at(Vector2i(-1, 0)).items.is_empty(), "belt leading away from a drill takes its output")
+	var simm = Sim.new()
+	simm.deposit_at = func(c): return "ferrite" if c == Vector2i(0, 0) else ""
+	simm.make("solar", Vector2i(9, 9))
+	simm.make("drill", Vector2i(0, 0))
+	simm.make("belt", Vector2i(1, 0), 0)           # straight away from the drill...
+	simm.make("belt", Vector2i(1, 1), 2)           # ...with another line merging into it
+	_run(simm, 4.0)
+	_check(not simm.at(Vector2i(1, 0)).items.is_empty(), "merging into a drill's output belt keeps the drill outputting")
+
+	# --- jam: the wrong item at the end of a belt makes the machine say so
+	var simj = Sim.new()
+	simj.make("solar", Vector2i(9, 9))
+	simj.make("belt", Vector2i(-1, 0), 0)
+	simj.make("smelter", Vector2i(0, 0))
+	simj.at(Vector2i(-1, 0)).items.append(["silica", 0.9])
+	_run(simj, 1.0)
+	_check(simj.at(Vector2i(0, 0)).st == Sim.St.JAMMED, "silica stuck on a smelter's input belt -> JAMMED")
+	simj.at(Vector2i(-1, 0)).items.clear()
+	_run(simj, 0.5)
+	_check(simj.at(Vector2i(0, 0)).st == Sim.St.STARVED, "cleared belt -> back to STARVED")
+
+	# --- the whole Umbra chain, ore to SUNSEED, under the "belts leading away" rule
+	var simc = Sim.new()
+	var got_c := {}
+	var ores := { Vector2i(-9, 0): "ferrite", Vector2i(-6, 3): "ferrite", Vector2i(6, 3): "silica", Vector2i(0, -6): "lumen", Vector2i(1, -6): "lumen" }
+	simc.deposit_at = func(c): return ores.get(c, "")
+	simc.on_hub = func(i): got_c[i] = int(got_c.get(i, 0)) + 1
+	for k in 14:
+		simc.make("solar", Vector2i(30 + k * 2, 30))
+	simc.make("synth", Vector2i(0, 0))
+	simc.make("hub", Vector2i(1, 0))
+	# frame line from the west: drill -> smelter -> press -> synth
+	simc.make("drill", Vector2i(-9, 0))
+	simc.make("belt", Vector2i(-8, 0), 0)
+	simc.make("belt", Vector2i(-7, 0), 0)
+	simc.make("smelter", Vector2i(-6, 0))
+	simc.make("belt", Vector2i(-5, 0), 0)
+	simc.make("belt", Vector2i(-4, 0), 0)
+	simc.make("press", Vector2i(-3, 0))
+	simc.make("belt", Vector2i(-2, 0), 0)
+	simc.make("belt", Vector2i(-1, 0), 0)
+	# prism line from the north: 2 lumen drills -> refinery -> synth
+	simc.make("drill", Vector2i(0, -6))
+	simc.make("drill", Vector2i(1, -6))
+	simc.make("belt", Vector2i(1, -5), 3)           # second drill's belt merges west...
+	simc.make("belt", Vector2i(0, -5), 5)           # ...into the main lumen line
+	simc.make("belt", Vector2i(0, -4), 5)
+	simc.make("refinery", Vector2i(0, -3))
+	simc.make("belt", Vector2i(0, -2), 5)
+	simc.make("belt", Vector2i(0, -1), 5)
+	# lens line from the south: plate (west) + glass (east) -> grinder -> synth
+	simc.make("drill", Vector2i(-6, 3))
+	simc.make("belt", Vector2i(-5, 3), 0)
+	simc.make("belt", Vector2i(-4, 3), 0)
+	simc.make("smelter", Vector2i(-3, 3))
+	simc.make("belt", Vector2i(-2, 3), 0)
+	simc.make("belt", Vector2i(-1, 3), 0)
+	simc.make("drill", Vector2i(6, 3))
+	simc.make("belt", Vector2i(5, 3), 3)
+	simc.make("belt", Vector2i(4, 3), 3)
+	simc.make("kiln", Vector2i(3, 3))
+	simc.make("belt", Vector2i(2, 3), 3)
+	simc.make("belt", Vector2i(1, 3), 3)
+	simc.make("grinder", Vector2i(0, 3))
+	simc.make("belt", Vector2i(0, 2), 2)
+	simc.make("belt", Vector2i(0, 1), 2)
+	_run(simc, 150.0)
+	_check(int(got_c.get("sunseed", 0)) >= 2, "full chain: ore -> plate/glass/lumen -> frame/lens/prism -> %d SUNSEED(s) in 150 s" % int(got_c.get("sunseed", 0)))
+	var junk := 0
+	for k in got_c:
+		if k != "sunseed":
+			junk += int(got_c[k])
+	_check(junk == 0, "full chain: nothing but sunseeds reached the hub (%s)" % [got_c])
+	var jammed := []
+	for c in simc.buildings:
+		if simc.buildings[c].st == Sim.St.JAMMED:
+			jammed.append(simc.buildings[c].type)
+	_check(jammed.is_empty(), "full chain: no machine jammed by a stray item %s" % [jammed])
+
 	print("RESULT: %s (%d failures)" % ["ALL PASS" if _fails == 0 else "FAILURES", _fails])
 	quit(1 if _fails > 0 else 0)

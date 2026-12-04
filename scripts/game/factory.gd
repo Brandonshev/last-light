@@ -28,6 +28,7 @@ const LAMP := {
 	FactorySim.St.BLOCKED: Color(1.0, 0.7, 0.2),
 	FactorySim.St.STARVED: Color(1.0, 0.7, 0.2),
 	FactorySim.St.NO_ORE: Color(1.0, 0.3, 0.25),
+	FactorySim.St.JAMMED: Color(1.0, 0.3, 0.25),
 }
 const STATUS := {
 	FactorySim.St.FLOODED: ["FLOODED", Color(0.8, 0.85, 0.95)],
@@ -35,6 +36,7 @@ const STATUS := {
 	FactorySim.St.BLOCKED: ["OUTPUT FULL", Color(1.0, 0.75, 0.3)],
 	FactorySim.St.STARVED: ["NEEDS INPUT", Color(0.75, 0.75, 0.85)],
 	FactorySim.St.NO_ORE: ["NO ORE", Color(1.0, 0.5, 0.4)],
+	FactorySim.St.JAMMED: ["WRONG ITEM ON BELT", Color(1.0, 0.4, 0.35)],
 }
 
 var session: Node

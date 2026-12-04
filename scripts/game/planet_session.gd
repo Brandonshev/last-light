@@ -1755,7 +1755,7 @@ func _update_tips() -> void:
 	elif factory and _scene_t > 14.0 and factory.sim.buildings.size() <= 1 and int(Game.bank.get("ferrite", 0)) < 4 and Settings.take_tip("f_first"):
 		tip = "No ferrite yet: mine the rusty rocks by hand and bank it at the Hub. Then press B and put a Drill (2) on an ore deposit."
 	elif factory and factory.sim.buildings.size() >= 3 and Settings.take_tip("f_belts"):
-		tip = "A belt pointing INTO a machine feeds it. Machines push output onto belts pointing AWAY. R turns a belt; drag to lay a line."
+		tip = "A belt pointing INTO a machine feeds it. A machine drops its output onto a belt leading AWAY from it. R turns a belt; drag to lay a line."
 	elif factory and factory.sim.demand > factory.sim.supply + 0.01 and Settings.take_tip("f_power"):
 		tip = "POWER IS LOW: every machine slows down. Build Solar panels (0), or Generators (9) fed with helium."
 	elif factory and running and Settings.take_tip("f_tide"):

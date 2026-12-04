@@ -100,8 +100,8 @@ ACT 3: UMBRA
  - Rebuild it with 3 SUNSEEDS (plus 6 frames, 4 lenses) at the LUMEN
    DRIVE console. Sunseeds can't be mined: you have to build a factory.
  - Chain: ore -> smelter/kiln -> press/grinder -> refinery -> synthesizer.
-   A belt pointing INTO a machine feeds it; machines push their output onto
-   belts pointing away. Everything that reaches the Hub is banked.
+   A belt pointing INTO a machine feeds it; machines drop their output onto
+   belts leading away from them (belts running past are left alone). Everything that reaches the Hub is banked.
  - The factory only runs during a shift, and power is shared: when demand
    beats supply EVERY machine slows. Flooded belts lose their items.
  - Shield segments 10-12 also need Sunseeds, so you'll be back.

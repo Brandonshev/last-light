@@ -51,7 +51,8 @@ Sunseeds can also be slotted into machines to **overclock** them.
 | Solar panel | 4 glass, 2 plate | +10 | Always on |
 
 - **Input:** a belt pointing **into** a machine feeds it.
-- **Output:** a machine pushes into any neighbouring belt that **isn't** pointing at it.
+- **Output:** a machine drops its output onto a neighbouring belt that leads **away** from it (the belt's next tile is further from the machine). Belts running past alongside a machine never pick up its output.
+- **Jams:** a belt holding an item a machine never takes (e.g. lumen into a Synthesizer) stops dead; the machine shows WRONG ITEM ON BELT. Remove that belt to clear it.
 - Players can also hand-feed: walking up to a machine with a full pack loads what it accepts.
 - The **Hub** (the stockpile by the ship) accepts any item into the shared bank.
 - **Overclock:** spend 1 Sunseed on a machine for +50% speed and +75% power. A machine takes up to 2.

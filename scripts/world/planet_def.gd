@@ -53,7 +53,7 @@ var crack_fraction := 0.22       ## share of tiles that are cracked ice
 var crack_delay := 0.9           ## seconds after stepping on before it gives way
 var refreeze_time := 10.0
 var spore_count := 4
-var spore_radius := 1.9
+var spore_radius := 1.9 * Hex.SIZE
 var spore_drain := 1.6           ## extra shared-oxygen % per second, per player inside
 
 # --- expedition tuning ----------------------------------------------------------

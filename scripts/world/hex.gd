@@ -1,7 +1,7 @@
 class_name Hex
 ## Flat-top hex grid helpers (axial coordinates q, r stored in Vector2i).
 
-const SIZE := 1.0            ## centre to corner
+const SIZE := 1.45           ## centre to corner (big tiles; models keep their own scale)
 const LEVEL_H := 0.55        ## world height of one terrain level
 const GAP := 0.965           ## column radius factor (tiny gap between columns reads as "chunky")
 const BOTTOM := -4.0

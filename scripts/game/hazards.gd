@@ -290,7 +290,7 @@ func _build_spores() -> void:
 	rng.seed = def.seed * 31 + 7
 	for i in def.spore_count:
 		var ang := TAU * i / def.spore_count + rng.randf_range(-0.4, 0.4)
-		var r := rng.randf_range(3.0, 6.5)
+		var r := rng.randf_range(3.0, 6.5) * Hex.SIZE
 		var cloud := Node3D.new()
 		# Soft glowing ball + drifting motes.
 		var ball := MeshInstance3D.new()

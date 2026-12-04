@@ -475,7 +475,7 @@ func _build_particles() -> void:
 			p.amount = 90
 			p.lifetime = 9.0
 			p.position.y = 3.0
-			p.emission_box_extents = Vector3(13, 2.5, 13)
+			p.emission_box_extents = Vector3(13 * Hex.SIZE, 2.5, 13 * Hex.SIZE)
 			p.gravity = Vector3(0.05, 0.02, 0)
 			p.initial_velocity_min = 0.05
 			p.initial_velocity_max = 0.25
@@ -485,7 +485,7 @@ func _build_particles() -> void:
 			p.amount = 260
 			p.lifetime = 5.0
 			p.position.y = 0.6
-			p.emission_box_extents = Vector3(14, 0.4, 14)
+			p.emission_box_extents = Vector3(14 * Hex.SIZE, 0.4, 14 * Hex.SIZE)
 			p.gravity = Vector3(0.1, 0.7, 0)
 			p.direction = Vector3.UP
 			p.spread = 25.0
@@ -498,7 +498,7 @@ func _build_particles() -> void:
 			p.amount = 420
 			p.lifetime = 11.0
 			p.position.y = 9.0
-			p.emission_box_extents = Vector3(16, 0.5, 16)
+			p.emission_box_extents = Vector3(16 * Hex.SIZE, 0.5, 16 * Hex.SIZE)
 			p.gravity = Vector3(0.15, -0.7, 0)
 			p.initial_velocity_min = 0.0
 			p.initial_velocity_max = 0.3
@@ -508,7 +508,7 @@ func _build_particles() -> void:
 			p.amount = 200
 			p.lifetime = 9.0
 			p.position.y = 2.2
-			p.emission_box_extents = Vector3(13, 2.0, 13)
+			p.emission_box_extents = Vector3(13 * Hex.SIZE, 2.0, 13 * Hex.SIZE)
 			p.gravity = Vector3(0, 0.06, 0)
 			p.initial_velocity_min = 0.05
 			p.initial_velocity_max = 0.3
@@ -557,7 +557,7 @@ func _add_cracks(mi: MeshInstance3D, level: int, c: Vector2i) -> void:
 		box.size = Vector3(rng.randf_range(0.35, 0.75), 0.02, 0.035)
 		line.mesh = box
 		line.material_override = cm
-		line.position = Vector3(rng.randf_range(-0.25, 0.25), level * Hex.LEVEL_H + 0.012, rng.randf_range(-0.25, 0.25))
+		line.position = Vector3(rng.randf_range(-0.25, 0.25) * Hex.SIZE, level * Hex.LEVEL_H + 0.012, rng.randf_range(-0.25, 0.25) * Hex.SIZE)
 		line.rotation.y = rng.randf_range(0, PI)
 		mi.add_child(line)
 
@@ -773,8 +773,8 @@ func _build_landmarks() -> void:
 	# Landing pad: metal disc with a glowing safety ring on the high plateau.
 	var disc := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.85
-	cyl.bottom_radius = 0.9
+	cyl.top_radius = 0.85 * Hex.SIZE
+	cyl.bottom_radius = 0.9 * Hex.SIZE
 	cyl.height = 0.08
 	cyl.radial_segments = 6
 	disc.mesh = cyl
@@ -788,8 +788,8 @@ func _build_landmarks() -> void:
 	add_child(disc)
 	var ring := MeshInstance3D.new()
 	var torus := TorusMesh.new()
-	torus.inner_radius = 2.35
-	torus.outer_radius = 2.5
+	torus.inner_radius = 2.35 * Hex.SIZE
+	torus.outer_radius = 2.5 * Hex.SIZE
 	torus.rings = 6
 	torus.ring_segments = 4
 	ring.mesh = torus
@@ -879,7 +879,7 @@ func _build_ship(pad: Vector3) -> void:
 			Models.override_all(ship_parts[part], _holo_mat)
 	if on_earth and not Game.ship_parts.get("antenna", false):
 		nose_debris = Models.spawn(SPACE + "rocket_topA.glb", 0.9)   # knocked off in the crash
-		nose_debris.position = pad + Vector3(1.0, 0.0, 0.55)
+		nose_debris.position = pad + Vector3(1.0, 0.0, 0.55) * Hex.SIZE
 		nose_debris.rotation = Vector3(0.0, 0.6, 1.45)
 		add_child(nose_debris)
 	if on_earth:
@@ -1186,7 +1186,7 @@ func _build_decorations() -> void:
 		var deco := Models.spawn(pick[0] if pick is Array else pick, _rng.randf_range(0.3, 0.6))
 		if pick is Array:
 			Models.tint(deco, pick[1])
-		var off := Vector3(_rng.randf_range(-0.45, 0.45), 0, _rng.randf_range(-0.45, 0.45))
+		var off := Vector3(_rng.randf_range(-0.45, 0.45), 0, _rng.randf_range(-0.45, 0.45)) * Hex.SIZE
 		deco.position = cell_center(c) + off
 		deco.rotation.y = _rng.randf_range(0, TAU)
 		add_child(deco)

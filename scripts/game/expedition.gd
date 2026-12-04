@@ -20,7 +20,7 @@ const PAD_REFILL := 14.0         ## oxygen % per second while anyone is on the p
 const SUFFOCATE_DAMAGE := 8.0    ## suit health per second with an empty tank
 const SUIT_REPAIR := 20.0        ## suit health per second on the pad
 const CANISTER_O2 := 25.0
-const CANISTER_RANGE := 0.9
+const CANISTER_RANGE := 0.9 * Hex.SIZE
 
 var session: Node
 var world: PlanetWorld

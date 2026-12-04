@@ -7,7 +7,7 @@ const SURVIVAL := "res://assets/kenney/survival-kit/Models/GLB format/"
 const SPACE := "res://assets/kenney/space-kit/Models/GLTF format/"
 const TICK := 0.1
 const STATE_RATE := 0.2
-const FEED_RANGE := 1.35
+const FEED_RANGE := 1.35 * Hex.SIZE
 const FEED_INTERVAL := 0.15
 const SAVE_RATE := 8.0
 const MAX_ITEMS := 900
@@ -43,6 +43,7 @@ var _hover := NO_CELL
 var _ghost: MeshInstance3D
 var _ghost_mat: StandardMaterial3D
 var _ghost_arrow: MeshInstance3D
+var _ghost_fill: MeshInstance3D
 var _dragging := false
 var _last_cell := NO_CELL
 
@@ -441,9 +442,10 @@ func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot := Vec
 
 ## A conveyor strip along local +Z with two bright chevrons.
 func _belt_mesh(root: Node3D) -> void:
-	_box(root, Vector3(0.62, 0.08, 1.62), Vector3(0, 0.05, 0), _mat(Color(0.18, 0.18, 0.22)))
-	_box(root, Vector3(0.08, 0.14, 1.62), Vector3(0.33, 0.08, 0), _mat(Color(0.95, 0.7, 0.15)))
-	_box(root, Vector3(0.08, 0.14, 1.62), Vector3(-0.33, 0.08, 0), _mat(Color(0.95, 0.7, 0.15)))
+	var ln := 1.62 * Hex.SIZE    # spans centre to centre
+	_box(root, Vector3(0.62, 0.08, ln), Vector3(0, 0.05, 0), _mat(Color(0.18, 0.18, 0.22)))
+	_box(root, Vector3(0.08, 0.14, ln), Vector3(0.33, 0.08, 0), _mat(Color(0.95, 0.7, 0.15)))
+	_box(root, Vector3(0.08, 0.14, ln), Vector3(-0.33, 0.08, 0), _mat(Color(0.95, 0.7, 0.15)))
 	var chev := _mat(Color(1.0, 0.85, 0.3), 0.6)
 	for z in [-0.35, 0.35]:
 		_box(root, Vector3(0.05, 0.03, 0.3), Vector3(0.1, 0.1, z), chev, Vector3(0, -0.6, 0))
@@ -604,7 +606,25 @@ func _make_ghost() -> void:
 	_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_ghost_mat.albedo_color = Color(0.4, 1.0, 0.5, 0.8)
 	_ghost_mat.no_depth_test = true
+	_ghost_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_ghost_mat.render_priority = 10
 	_ghost.material_override = _ghost_mat
+	# A see-through filled hex inside the outline so the target tile is obvious.
+	var fill := MeshInstance3D.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 6:
+		var a0 := deg_to_rad(60.0 * k)
+		var a1 := deg_to_rad(60.0 * (k + 1))
+		st.add_vertex(Vector3(0, 0.03, 0))
+		st.add_vertex(Vector3(cos(a0) * 0.8 * Hex.SIZE, 0.03, sin(a0) * 0.8 * Hex.SIZE))
+		st.add_vertex(Vector3(cos(a1) * 0.8 * Hex.SIZE, 0.03, sin(a1) * 0.8 * Hex.SIZE))
+	fill.mesh = st.commit()
+	var fm := _ghost_mat.duplicate() as StandardMaterial3D
+	fm.albedo_color.a = 0.3
+	fill.material_override = fm
+	_ghost_fill = fill
+	_ghost.add_child(fill)
 	_ghost.visible = false
 	add_child(_ghost)
 	_ghost_arrow = MeshInstance3D.new()
@@ -701,25 +721,32 @@ func _send(kind: String, data: Array) -> void:
 		Net.send_to_host(kind, data)
 
 
-## Mouse ray -> the hex tile under the cursor (first top it passes through).
+## The hex tile under the cursor: each tile's top hexagon is projected to the
+## screen and the front-most one containing the mouse wins.
 func _pick_cell() -> Vector2i:
 	var cam: Camera3D = get_viewport().get_camera_3d()
 	if cam == null:
 		return NO_CELL
 	var mp := get_viewport().get_mouse_position()
-	var o := cam.project_ray_origin(mp)
-	var d := cam.project_ray_normal(mp)
-	var t := 0.0
-	while t < 80.0:
-		var p := o + d * t
-		var c := Hex.from_world(p)
-		var tile = world.tiles.get(c)
-		if tile != null and tile.built and p.y <= tile.level * Hex.LEVEL_H + 0.02:
-			return c
-		if p.y < -1.0:
-			break
-		t += 0.12
-	return NO_CELL
+	var best := NO_CELL
+	var best_d := INF
+	for c in world.tiles:
+		var t = world.tiles[c]
+		if not t.built:
+			continue
+		var top := world.cell_center(c)
+		if cam.is_position_behind(top):
+			continue
+		var poly := PackedVector2Array()
+		for k in 6:
+			var a := deg_to_rad(60.0 * k)
+			poly.append(cam.unproject_position(top + Vector3(cos(a), 0, sin(a)) * Hex.SIZE * Hex.GAP))
+		if Geometry2D.is_point_in_polygon(mp, poly):
+			var d := cam.global_position.distance_to(top)
+			if d < best_d:
+				best_d = d
+				best = c
+	return best
 
 
 func _update_ghost() -> void:
@@ -729,19 +756,23 @@ func _update_ghost() -> void:
 		_hover = NO_CELL
 		return
 	var c := _pick_cell()
-	# Dragging belts: each new neighbour cell continues the line.
+	# Dragging belts: each new cell continues the line. A fast mouse can jump
+	# several tiles in one frame, so walk the hex line in between.
 	if _dragging and tool == "belt" and c != NO_CELL and _last_cell != NO_CELL and c != _last_cell:
-		var d := FactorySim.dir_to(_last_cell, c)
-		if d >= 0:
-			var prev := sim.at(_last_cell)
-			if prev.is_empty() or prev.type == "belt":
-				_request_dir(_last_cell, d)
-			dir = d
-			if sim.at(c).is_empty():
-				_send("f_req_place", ["belt", c.x, c.y, d])
+		if Hex.distance(_last_cell, c) > 8:
 			_last_cell = c
 		else:
-			_last_cell = c
+			for step in _hex_line(_last_cell, c):
+				var d := FactorySim.dir_to(_last_cell, step)
+				if d < 0:
+					break
+				var prev := sim.at(_last_cell)
+				if prev.is_empty() or prev.type == "belt":
+					_request_dir(_last_cell, d)
+				dir = d
+				if sim.at(step).is_empty():
+					_send("f_req_place", ["belt", step.x, step.y, d])
+				_last_cell = step
 	_hover = c
 	if c == NO_CELL:
 		_ghost.visible = false
@@ -773,6 +804,8 @@ func _update_ghost() -> void:
 				ok = why == ""
 				text = FactoryData.spec(tool).name + ("   " + _cost_text(FactoryData.spec(tool).cost) if ok else "   - " + why)
 	_ghost_mat.albedo_color = Color(0.4, 1.0, 0.5, 0.85) if ok else Color(1.0, 0.4, 0.35, 0.85)
+	(_ghost_fill.material_override as StandardMaterial3D).albedo_color = Color(_ghost_mat.albedo_color, 0.3)
+	_tooltip.add_theme_color_override("font_color", Color(1, 1, 1) if ok else Color(1.0, 0.6, 0.55))
 	_ghost_arrow.visible = tool == "belt"
 	_ghost_arrow.rotation = Vector3(-PI / 2.0, _yaw(dir), 0)
 	_ghost_arrow.position = Vector3(0, 0.12, 0)
@@ -781,6 +814,28 @@ func _update_ghost() -> void:
 	_tooltip.text = text
 	_tooltip.visible = text != ""
 	_tooltip.position = get_viewport().get_mouse_position() + Vector2(18, 14)
+
+
+## Neighbour-by-neighbour hex cells from a (exclusive) to b (inclusive).
+static func _hex_line(a: Vector2i, b: Vector2i) -> Array:
+	var n := Hex.distance(a, b)
+	var out := []
+	var ac := Vector3(a.x, a.y, -a.x - a.y)
+	var bc := Vector3(b.x, b.y, -b.x - b.y)
+	for i in range(1, n + 1):
+		var p := ac.lerp(bc, float(i) / n) + Vector3(1e-4, 2e-4, -3e-4)
+		var q := roundf(p.x)
+		var r := roundf(p.y)
+		var s := roundf(p.z)
+		var dq := absf(q - p.x)
+		var dr := absf(r - p.y)
+		var ds := absf(s - p.z)
+		if dq > dr and dq > ds:
+			q = -r - s
+		elif dr > ds:
+			r = -q - s
+		out.append(Vector2i(int(q), int(r)))
+	return out
 
 
 ## One line describing a building and what it holds (hover tooltip).

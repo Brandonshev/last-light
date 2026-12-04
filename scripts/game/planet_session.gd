@@ -7,20 +7,20 @@ extends Node3D
 ## CLIENTS predict their own movement, interpolate everyone else and play every
 ## event's effects, so both screens show the same world.
 
-const SPEED := 5.0
+const SPEED := 5.0 * 1.3          ## a bit quicker: tiles are 1.45x wider
 const SEND_RATE := 20.0
-const HARVEST_RANGE := 1.35
+const HARVEST_RANGE := 1.35 * Hex.SIZE
 const SWING_TIME := 0.45
-const DEPOSIT_RANGE := 1.6
+const DEPOSIT_RANGE := 1.6 * Hex.SIZE
 const DEPOSIT_INTERVAL := 0.1
-const BUILD_RANGE := 1.5
+const BUILD_RANGE := 1.5 * Hex.SIZE
 const BUILD_TIME := 1.0
-const CAM_OFFSET := Vector3(0, 10.5, 8.0)
-const REPAIR_RANGE := 1.0
+const CAM_OFFSET := Vector3(0, 10.5, 8.0) * 1.12
+const REPAIR_RANGE := 1.0 * Hex.SIZE
 const REPAIR_TIME := 1.5
 const TRAVEL_TIME := 2.8
 const ARRIVE_TIME := 1.9
-const STATION_RANGE := 1.2
+const STATION_RANGE := 1.2 * Hex.SIZE
 
 var planet_id := "earth"
 var world: PlanetWorld
@@ -1573,7 +1573,7 @@ func _hint_text() -> String:
 		return "Respawning at the ship..."
 	var pack: Array = Game.packs.get(Net.my_id, [])
 	if flat_dist(me.position, world.stockpile_pos) < DEPOSIT_RANGE:
-		return "Unloading into the shared bank..." if pack.size() > 0 else "Stockpile: unload here to bank materials safely"
+		return "Unloading into the shared bank..." if pack.size() > 0 else ("Hub" if factory else "Stockpile") + ": unload here to bank materials safely"
 	for c in world.expansion_cells:
 		var t: Dictionary = world.tiles[c]
 		if not t.built and not world.is_flooded(c) and flat_dist(me.position, Hex.to_world(c)) < BUILD_RANGE + 0.3:
@@ -1598,7 +1598,7 @@ func _hint_text() -> String:
 	if e.is_running() and world.cracked.has(world.cell_at(me.position)):
 		return "Cracked ice - keep moving!"
 	if pack.size() >= Game.pack_capacity:
-		return "Backpack full! Bank it at the Stockpile or launch"
+		return "Backpack full! Bank it at the %s or launch" % ("Hub" if factory else "Stockpile")
 	if e.phase == Expedition.Phase.LANDED and world.on_pad(me.position):
 		if planet_id == "earth" and not Game.ship_repaired():
 			return "Repair the ship: bank materials, then stand at the glowing markers on the pad"
@@ -1743,7 +1743,7 @@ func _update_tips() -> void:
 	elif running and Settings.take_tip("oxygen"):
 		tip = "The OXYGEN bar (top) is SHARED: it drains for both of you. Blue canisters refill it."
 	elif pack.size() > 0 and Settings.take_tip("deposit"):
-		tip = "Carry it to the STOCKPILE to bank it for the crew, or launch with it. The tide takes anything you're still holding."
+		tip = "Carry it to the %s to bank it for the crew, or launch with it. The tide takes anything you're still holding." % ("HUB" if factory else "STOCKPILE")
 	elif e.phase == Expedition.Phase.RISING and Settings.take_tip("tide"):
 		tip = "The TIDE is rising (gauge, right). Get back to the ship pad before it floods!"
 	elif running and world.on_pad(me.position) and _scene_t > 8.0 and Settings.take_tip("launch"):
@@ -1752,7 +1752,7 @@ func _update_tips() -> void:
 		tip = "Repair the ship: stand on a glowing marker next to the ship to spend the bank."
 	elif planet_id == "earth" and Game.ship_repaired() and not running and Settings.take_tip("stations"):
 		tip = "Base online! Press E at the Workshop, the Risky Tech bench and the Shield Console."
-	elif factory and _scene_t > 14.0 and factory.sim.buildings.size() <= 1 and Settings.take_tip("f_first"):
+	elif factory and _scene_t > 14.0 and factory.sim.buildings.size() <= 1 and int(Game.bank.get("ferrite", 0)) < 4 and Settings.take_tip("f_first"):
 		tip = "No ferrite yet: mine the rusty rocks by hand and bank it at the Hub. Then press B and put a Drill (2) on an ore deposit."
 	elif factory and factory.sim.buildings.size() >= 3 and Settings.take_tip("f_belts"):
 		tip = "A belt pointing INTO a machine feeds it. Machines push output onto belts pointing AWAY. R turns a belt; drag to lay a line."

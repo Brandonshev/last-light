@@ -39,7 +39,9 @@ const SHIELD := [
 	{ "wood": 6, "stone": 4 }, { "wood": 6, "scrap": 5 }, { "stone": 8, "scrap": 5 },
 	{ "gold": 8, "stone": 5 }, { "gold": 10, "wood": 6 }, { "gold": 10, "scrap": 6 },
 	{ "iron": 10, "gold": 5 }, { "iron": 12, "stone": 6 }, { "iron": 12, "gold": 6 },
-	{ "crystal": 10, "iron": 6, "wood": 4 }, { "crystal": 12, "gold": 6, "scrap": 4 }, { "crystal": 14, "iron": 8, "stone": 6 },
+	# The last three need Sunseeds, which can only be synthesised in the factory on Umbra.
+	{ "crystal": 10, "iron": 6, "wood": 4, "sunseed": 1 }, { "crystal": 12, "gold": 6, "scrap": 4, "sunseed": 2 },
+	{ "crystal": 14, "iron": 8, "stone": 6, "sunseed": 3 },
 ]
 
 const VOTE_TIME := 20.0

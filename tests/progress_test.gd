@@ -88,7 +88,7 @@ func _test_station_flow() -> void:
 	s._host_vote_cast(me, true)
 	_check(not U.has("drills"), "a vote can remove risky tech")
 	# Shield: 12 segments, then the ending.
-	game.bank = { "wood": 99, "stone": 99, "scrap": 99, "gold": 99, "iron": 99, "crystal": 99 }
+	game.bank = { "wood": 99, "stone": 99, "scrap": 99, "gold": 99, "iron": 99, "crystal": 99, "sunseed": 9 }
 	for i in 11:
 		s._host_buy(me, "shield", "segment")
 	_check(game.shield == 11 and not game.completed, "11 segments, not finished yet")
@@ -156,9 +156,9 @@ func _test_cosmetics() -> void:
 	# Unstable orbit only after the shield.
 	s._host_buy(me, "unstable", "toggle")
 	_check(not game.unstable, "unstable orbit locked before the shield is complete")
-	game.bank = { "wood": 99, "stone": 99, "scrap": 99, "gold": 99, "iron": 99, "crystal": 99 }
+	game.bank = { "wood": 99, "stone": 99, "scrap": 99, "gold": 99, "iron": 99, "crystal": 99, "sunseed": 9 }
 	for i in 12:
-		game.bank = { "wood": 99, "stone": 99, "scrap": 99, "gold": 99, "iron": 99, "crystal": 99 }
+		game.bank = { "wood": 99, "stone": 99, "scrap": 99, "gold": 99, "iron": 99, "crystal": 99, "sunseed": 9 }
 		s._host_buy(me, "shield", "segment")
 	_check(game.completed and game.achievements.has("sunkeeper"), "shield complete earns Sunkeeper")
 	s._host_buy(me, "unstable", "toggle")

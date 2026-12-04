@@ -19,6 +19,27 @@ const RESOURCES := {
 		"tint": Color(0.6, 0.66, 0.82) },
 	"crystal": { "name": "Crystal", "color": Color(0.85, 0.4, 1.0), "model": SPACE + "rock_crystals.glb",
 		"tint": Color(0.9, 0.45, 1.0), "glow": 1.2 },
+	# --- Umbra (the factory moon) ---
+	"ferrite": { "name": "Ferrite", "color": Color(0.78, 0.36, 0.22), "model": SURVIVAL + "resource-stone.glb",
+		"tint": Color(0.75, 0.32, 0.18), "moon": true },
+	"silica": { "name": "Silica", "color": Color(0.9, 0.88, 0.78), "model": SPACE + "rock_crystals.glb",
+		"tint": Color(0.95, 0.93, 0.85), "moon": true },
+	"helium": { "name": "Helium ice", "color": Color(0.55, 0.85, 1.0), "model": SPACE + "rock_crystals.glb",
+		"tint": Color(0.6, 0.88, 1.0), "glow": 0.4, "moon": true },
+	"lumen": { "name": "Lumen", "color": Color(1.0, 0.92, 0.45), "model": SPACE + "rock_crystals.glb",
+		"tint": Color(1.0, 0.9, 0.4), "glow": 1.4, "moon": true },
+	"plate": { "name": "Plate", "color": Color(0.7, 0.72, 0.78), "model": SURVIVAL + "metal-panel-narrow.glb",
+		"tint": Color(0.72, 0.74, 0.8), "moon": true },
+	"glass": { "name": "Glass", "color": Color(0.6, 0.95, 0.95), "model": SURVIVAL + "metal-panel-narrow.glb",
+		"tint": Color(0.55, 0.95, 1.0), "glow": 0.3, "moon": true },
+	"frame": { "name": "Frame", "color": Color(0.5, 0.55, 0.68), "model": SURVIVAL + "metal-panel-screws-narrow.glb",
+		"tint": Color(0.45, 0.5, 0.65), "moon": true },
+	"lens": { "name": "Lens", "color": Color(0.45, 0.75, 1.0), "model": SURVIVAL + "bottle.glb",
+		"tint": Color(0.45, 0.75, 1.0), "glow": 0.6, "moon": true },
+	"prism": { "name": "Prism", "color": Color(1.0, 0.55, 0.9), "model": SPACE + "rock_crystals.glb",
+		"tint": Color(1.0, 0.55, 0.9), "glow": 1.5, "moon": true },
+	"sunseed": { "name": "SUNSEED", "color": Color(1.0, 0.75, 0.2), "model": SPACE + "meteor.glb",
+		"tint": Color(1.0, 0.7, 0.15), "glow": 3.0, "moon": true },
 }
 
 ## The crashed ship on Earth needs these three parts before it can fly.
@@ -36,6 +57,7 @@ static func get_def(id: String) -> PlanetDef:
 		"cinder": return cinder()
 		"glacis": return glacis()
 		"mire": return mire()
+		"umbra": return umbra()
 	return earth()
 
 
@@ -48,8 +70,12 @@ static func info(id: String) -> PlanetDef:
 
 ## Resources the crew can currently find (rows shown in the bank).
 static func known_resources(unlocked: Array) -> Array:
+	if Game.planet == "umbra":
+		return FactoryData.RAW + FactoryData.MADE
 	var out := ["wood", "stone", "scrap"]
 	for id in unlocked:
+		if id == "umbra":
+			continue
 		for t in info(id).node_types.values():
 			if not out.has(t.resource):
 				out.append(t.resource)
@@ -272,5 +298,71 @@ static func mire() -> PlanetDef:
 			"models": [SPACE + "rock_crystals.glb", SPACE + "rock_crystalsLargeA.glb", SPACE + "rock_crystalsLargeB.glb"] },
 		"bog_tree": { "resource": "wood", "hp": 3, "regrow": 25.0, "height": 2.2, "bands": [2, 5], "count": 10,
 			"models": [NATURE + "tree_thin_dark.glb", NATURE + "tree_plateau_dark.glb", NATURE + "tree_detailed_dark.glb"] },
+	}
+	return d
+
+
+## Umbra: the dead moon the crew crash on after Mire. Grey dust, a quicksilver
+## tide, and the only place anything can be MADE rather than mined.
+static func umbra() -> PlanetDef:
+	var d := PlanetDef.new()
+	d.id = "umbra"
+	d.display_name = "Umbra"
+	d.blurb = "A dead moon. Quicksilver tide. Build a factory to synthesise Sunseeds."
+	d.resource_main = "lumen"
+	d.map_color = Color(0.72, 0.72, 0.78)
+	d.seed = 6610
+	d.radius = 7
+	d.edge_noise = 0.5
+	d.max_level = 6
+	d.base_level = 4
+	d.expansions = 4
+	d.expansion_costs = [{ "ferrite": 6 }, { "silica": 6 }, { "ferrite": 8, "silica": 4 }, { "plate": 6 }]
+	d.top_colors = [
+		Color(0.36, 0.36, 0.4), Color(0.42, 0.42, 0.46), Color(0.5, 0.5, 0.54), Color(0.58, 0.58, 0.62),
+		Color(0.66, 0.66, 0.7), Color(0.74, 0.74, 0.78), Color(0.84, 0.84, 0.88),
+	]
+	d.side_color = Color(0.3, 0.3, 0.34)
+	d.sky_top = Color(0.03, 0.03, 0.07)
+	d.sky_horizon = Color(0.35, 0.22, 0.28)
+	d.sun_color = Color(1.0, 0.85, 0.75)
+	d.sun_energy = 1.6
+	d.fog_color = Color(0.18, 0.16, 0.22)
+	d.fog_density = 0.0035
+	d.ambient = Color(0.55, 0.55, 0.7)
+	d.ambient_energy = 0.4
+	d.particles = "snow"
+	d.particle_color = Color(0.8, 0.8, 0.85, 0.35)
+	d.decorations = [
+		[SPACE + "crater.glb", Color(0.45, 0.45, 0.5)], [SPACE + "craterLarge.glb", Color(0.42, 0.42, 0.47)],
+		[SPACE + "rocks_smallA.glb", Color(0.5, 0.5, 0.55)], [SPACE + "meteor_half.glb", Color(0.4, 0.38, 0.42)],
+	]
+	d.liquid_type = "quicksilver"
+	d.liquid_color = Color(0.72, 0.74, 0.8, 0.96)
+	d.deep_color = Color(0.25, 0.26, 0.32, 1.0)
+	d.foam_color = Color(1.0, 1.0, 1.0)
+	d.liquid_emission = 0.08
+	d.liquid_start_level = 0.6
+	d.hazard_type = "none"
+	d.tide_duration = 210.0
+	d.calm_fraction = 0.3
+	d.o2_drain = 0.42
+	d.o2_harvest = 0.25
+	d.o2_canisters = 5
+	d.rich_level = 2
+	d.rich_bonus = 2
+	d.node_types = {
+		"ferrite": { "resource": "ferrite", "hp": 5, "regrow": 25.0, "height": 1.0, "bands": [2, 4], "count": 7,
+			"tint": Color(0.7, 0.3, 0.17),
+			"models": [SPACE + "rock_largeA.glb", SPACE + "rock_largeB.glb", SPACE + "rock.glb"] },
+		"silica": { "resource": "silica", "hp": 5, "regrow": 25.0, "height": 1.0, "bands": [2, 5], "count": 6,
+			"tint": Color(0.95, 0.93, 0.85),
+			"models": [SPACE + "rock_crystals.glb", SPACE + "rock_crystalsLargeA.glb"] },
+		"helium": { "resource": "helium", "hp": 4, "regrow": 30.0, "height": 1.0, "bands": [4, 6], "count": 5,
+			"tint": Color(0.6, 0.88, 1.0), "glow": 0.4,
+			"models": [SPACE + "rock_crystalsLargeB.glb", SPACE + "rock_crystals.glb"] },
+		"lumen": { "resource": "lumen", "hp": 4, "regrow": 35.0, "height": 1.0, "bands": [1, 2], "count": 5,
+			"tint": Color(1.0, 0.9, 0.4), "glow": 1.6,
+			"models": [SPACE + "rock_crystalsLargeA.glb", SPACE + "rock_crystalsLargeB.glb"] },
 	}
 	return d

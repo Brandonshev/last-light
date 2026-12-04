@@ -1,8 +1,8 @@
-LAST LIGHT  v1.0.0
+LAST LIGHT  v1.1.0
 Online co-op for 2 players. The sun is dying and swelling, and the seas are
 rising on every world. Harvest dying planets, bank your haul before the tide
 cuts you off, and build a 12-segment shield around the sun.
-About 25-30 minutes to finish the main game.
+About 25-30 minutes to reach the moon, then a hard factory act on top.
 
 WHAT'S IN THIS ZIP
   Last Light.app     macOS (Apple Silicon and Intel, macOS 11 or later)
@@ -69,6 +69,15 @@ CONTROLS
   L               crew logbook (achievements, % complete)
   Esc             menu: settings, logbook, leave
 
+  On the moon Umbra (factory):
+  B               open / close the build bar
+  1-9, 0          pick a building (belt, drill, smelter, kiln, press,
+                  lens grinder, refinery, synthesizer, generator, solar)
+  Left mouse      place (drag to lay a line of belts)
+  R               turn the belt direction (or the belt under the mouse)
+  X / O           remove tool (full refund) / overclock tool (1 Sunseed)
+  Right mouse     leave build mode
+
 ------------------------------------------------------------------
 HOW IT WORKS
 ------------------------------------------------------------------
@@ -84,5 +93,17 @@ HOW IT WORKS
    cracking ice), Mire (acid, spore clouds).
  - Finish all 12 shield segments to win. Hats, suits and Unstable Orbit
    runs are there for 100%.
+
+ACT 3: UMBRA
+ - Leaving Mire, a solar flare cripples the ship and you crash on Umbra,
+   a dead moon with a quicksilver tide. The Lumen Drive is slag.
+ - Rebuild it with 3 SUNSEEDS (plus 6 frames, 4 lenses) at the LUMEN
+   DRIVE console. Sunseeds can't be mined: you have to build a factory.
+ - Chain: ore -> smelter/kiln -> press/grinder -> refinery -> synthesizer.
+   A belt pointing INTO a machine feeds it; machines push their output onto
+   belts pointing away. Everything that reaches the Hub is banked.
+ - The factory only runs during a shift, and power is shared: when demand
+   beats supply EVERY machine slows. Flooded belts lose their items.
+ - Shield segments 10-12 also need Sunseeds, so you'll be back.
 
 Credits: see the game's CREDITS (Kenney CC0 assets, Godot Engine MIT).

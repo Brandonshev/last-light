@@ -35,6 +35,14 @@ extends Node
 ##   host wears Antenna + Moss, client wears Beanie (keeps Sky), client tries a
 ##   locked hat; client opens the Wardrobe, host the Logbook; both report what
 ##   they see on BOTH astronauts.
+##
+## --scenario=moon (act 3): the host debug-crashes the crew onto Umbra (F12 path).
+##   Host: +40 of everything, drill on ferrite -> belt line -> hub, a solar panel,
+##   runs the factory, then overclocks the drill. Client: requests a solar panel and
+##   rebuilds the Lumen Drive. Both report what their mirrored factory shows.
+##
+## --scenario=rejoin: guest leaves mid-game and rejoins with the same code, then
+##   the host quits; see _drive_rejoin.
 
 var role := ""
 var target := ""
@@ -94,6 +102,11 @@ func _process(delta: float) -> void:
 			_joined = true
 			Net.join_game(code, "Joiny")
 	var s := get_tree().current_scene
+	if scenario == "rejoin":
+		_drive_rejoin(s, delta)
+		if _t > 200.0:
+			get_tree().quit(2)
+		return
 	if s and s.name == "Planet" and s.world and s.avatars.has(Net.my_id) and not s._leaving:
 		if s != _scene:
 			_scene = s
@@ -110,6 +123,8 @@ func _process(delta: float) -> void:
 			_drive_feel(s, delta)
 		elif scenario == "looks":
 			_drive_looks(s, delta)
+		elif scenario == "moon":
+			_drive_moon(s, delta)
 		else:
 			_drive(s, delta)
 	if _t > 200.0:
@@ -434,6 +449,104 @@ func _drive_looks(s: Node, delta: float) -> void:
 		_report(s)
 
 
+## --scenario=rejoin: host builds progress; client leaves mid-game and rejoins
+## with the same code (must get the same bank/shield); then the host quits and
+## the client must land back on the menu with a message.
+var _rj := "first"
+var _rt := 0.0
+var _peer_count_max := 0
+
+
+func _planet_ready(s: Node) -> bool:
+	return s != null and s.name == "Planet" and s.world != null and s.avatars.has(Net.my_id)
+
+
+func _state_line(s: Node) -> String:
+	return "bank=%s shield=%d parts=%s avatars=%d players=%s" % [Game.bank, Game.shield, Game.ship_parts,
+		s.avatars.size() if _planet_ready(s) else -1, Net.players.values()]
+
+
+func _drive_rejoin(s: Node, delta: float) -> void:
+	_rt += delta
+	if role == "host":
+		if not _planet_ready(s):
+			return
+		_peer_count_max = maxi(_peer_count_max, Net.players.size())
+		match _rj:
+			"first":
+				if _rt > 2.0:
+					s._host_debug("rich")
+					s._host_debug("repair")
+					s._host_buy(Net.my_id, "shield", "")
+					_log.append("host built: " + _state_line(s))
+					_rj = "wait_leave"
+			"wait_leave":
+				if _peer_count_max >= 2 and Net.players.size() == 1:
+					_log.append("host saw guest leave: " + _state_line(s))
+					_rj = "wait_back"
+			"wait_back":
+				if Net.players.size() == 2:
+					_log.append("host saw guest rejoin")
+					_rj = "settle"
+					_rt = 0.0
+			"settle":
+				if _rt > 10.0:
+					_rj = "done"
+					var save := Game.read_save()
+					_log.append("host final: " + _state_line(s))
+					_log.append("save file: exists=%s shield=%s" % [Game.has_save(), save.get("shield", "?")])
+					_write_simple()
+		return
+	# Guest.
+	match _rj:
+		"first":
+			if _planet_ready(s):
+				if _rt > 7.0:
+					_log.append("guest before leaving: " + _state_line(s))
+					Game.return_to_menu("autotest leave")
+					_rj = "away"
+					_rt = 0.0
+			else:
+				_rt = 0.0
+		"away":
+			if _rt > 3.0:
+				var code := FileAccess.get_file_as_string("user://autotest_code.txt")
+				Net.join_game("127.0.0.1" if code == "LAN" else code, "Joiny")
+				_rj = "rejoining"
+				_rt = 0.0
+		"rejoining":
+			if _planet_ready(s):
+				_rj = "back"
+				_rt = 0.0
+			elif _rt > 20.0:
+				_log.append("guest could NOT rejoin (scene=%s, menu_message=%s)" % [s.name if s else "?", Game.menu_message])
+				_write_simple()
+				_rj = "done"
+		"back":
+			if _rt > 5.0:
+				_log.append("guest after rejoin: " + _state_line(s))
+				_rj = "wait_host_quit"
+				_rt = 0.0
+		"wait_host_quit":
+			if s and s.name != "Planet":
+				_rj = "done"
+				await get_tree().create_timer(1.0).timeout
+				_log.append("guest after host quit: scene=%s menu_message=%s" % [get_tree().current_scene.name, Game.menu_message])
+				_write_simple()
+			elif _rt > 40.0:
+				_log.append("guest never left the planet after host quit")
+				_rj = "done"
+				_write_simple()
+
+
+func _write_simple() -> void:
+	var f := FileAccess.open("user://autotest_%s.txt" % role, FileAccess.WRITE)
+	f.store_string("\n".join(_log))
+	f.close()
+	await get_tree().create_timer(1.0).timeout
+	get_tree().quit(0)
+
+
 func _go(st: String) -> void:
 	_state = st
 	_state_t = 0.0
@@ -497,6 +610,138 @@ func _walk(w: PlanetWorld, me: Node3D, goal: Vector2i) -> bool:
 		return true
 	Game.debug_input = flat.normalized()
 	return false
+
+
+func _drive_moon(s: Node, delta: float) -> void:
+	_state_t += delta
+	if s.planet_id != "umbra":
+		if role == "host" and _state != "crashing" and s.avatars.size() >= 2 and _state_t > 3.0:
+			_go("crashing")
+			_log.append("earth: debug crash to the moon")
+			s._debug("moon")
+		return
+	if _state == "crashing" or _state == "wait":
+		_go("m_arrived")
+	var f: Factory = s.factory
+	if f == null:
+		if _state != "done":
+			_log.append("NO FACTORY on umbra")
+			_go("done")
+			_report(s)
+		return
+	match _state:
+		"m_arrived":
+			if _state_t > 5.0:
+				_log.append("arrived: moon=%s bank=%s can_travel=%s" % [Game.moon, Game.bank, s._can_travel()])
+				if role == "host":
+					s._debug("rich")
+				_go("m_build")
+		"m_build":
+			if _state_t < 1.5:
+				return
+			if role == "host":
+				_moon_host_build(s, f)
+				s.expedition._start()     # the factory only runs during a shift
+			else:
+				var me: Vector3 = s.avatars[Net.my_id].position
+				for c in Hex.cells_in_radius(4):
+					var cell: Vector2i = s.world.pad_cell + c
+					if f.place_error("solar", cell, me) == "" and Hex.distance(cell, s.world.pad_cell) >= 3:
+						f._send("f_req_place", ["solar", cell.x, cell.y, 0])
+						_log.append("client requested solar at %s" % cell)
+						break
+			_go("m_run")
+		"m_run":
+			if _state_t > 25.0:
+				_log.append("after 25 s: %s" % _factory_line(f))
+				if role == "host":
+					var d := _find(f, "drill")
+					if not d.is_empty():
+						f._host_overclock(Net.my_id, d.cell)
+						_log.append("overclocked drill -> oc=%d" % int(d.oc))
+				else:
+					s._request_buy("drive", "drive")
+					_log.append("client asked to rebuild the drive")
+				_go("m_end")
+		"m_end":
+			if _state_t > 8.0:
+				_log.append("end: moon=%s can_travel='%s' %s" % [Game.moon, s._can_travel(), _factory_line(f)])
+				_go("done")
+				_report(s)
+
+
+func _find(f: Factory, type: String) -> Dictionary:
+	for c in f.sim.buildings:
+		if f.sim.buildings[c].type == type:
+			return f.sim.buildings[c]
+	return {}
+
+
+func _factory_line(f: Factory) -> String:
+	var types := {}
+	var on_belts := 0
+	for c in f.sim.buildings:
+		var b: Dictionary = f.sim.buildings[c]
+		types[b.type] = int(types.get(b.type, 0)) + 1
+		on_belts += b.items.size()
+	var d := _find(f, "drill")
+	return "buildings=%s items_on_belts=%d power=%.0f/%.0f drill_st=%s drill_oc=%s ferrite=%d sunseed=%d" % [types, on_belts,
+		f.sim.supply, f.sim.demand, FactorySim.St.keys()[int(d.get("st", 0))], d.get("oc", -1),
+		int(Game.bank.get("ferrite", 0)), int(Game.bank.get("sunseed", 0))]
+
+
+## Host: drill on the nearest ferrite deposit, then a greedy belt line to the hub.
+func _moon_host_build(s: Node, f: Factory) -> void:
+	var w: PlanetWorld = s.world
+	var me: Vector3 = s.targets[Net.my_id]
+	var best := Vector2i(9999, 9999)
+	for c in f._deposits:
+		if f._deposits[c] == "ferrite" and f.place_error("drill", c, me) == "":
+			if best.x == 9999 or Hex.distance(c, f.hub_cell) < Hex.distance(best, f.hub_cell):
+				best = c
+	if best.x == 9999:
+		_log.append("no ferrite deposit in reach")
+		return
+	f._host_place(Net.my_id, "drill", best, 0)
+	# Breadth-first search for the shortest buildable belt line to a hub neighbour.
+	var prev := { best: best }
+	var queue := [best]
+	var goal := Vector2i(9999, 9999)
+	while not queue.is_empty() and goal.x == 9999:
+		var cur: Vector2i = queue.pop_front()
+		for n in Hex.neighbors(cur):
+			if prev.has(n) or f.place_error("belt", n, me) != "":
+				continue
+			prev[n] = cur
+			if Hex.distance(n, f.hub_cell) == 1:
+				goal = n
+				break
+			queue.append(n)
+	var path := []
+	var walk := goal
+	while goal.x != 9999 and walk != best:
+		path.push_front(walk)
+		walk = prev[walk]
+	for i in path.size():
+		var to: Vector2i = path[i + 1] if i + 1 < path.size() else f.hub_cell
+		f._host_place(Net.my_id, "belt", path[i], FactorySim.dir_to(path[i], to))
+	if goal.x == 9999:
+		for n in Hex.neighbors(f.hub_cell):
+			_log.append("hub neighbour %s: '%s'" % [n, f.place_error("belt", n, me)])
+		_log.append("visited %d cells from %s" % [prev.size(), best])
+		for c in Hex.cells_in_radius(4):
+			var cell: Vector2i = w.pad_cell + c
+			var e := f.place_error("belt", cell, me)
+			if e != "" and Hex.distance(cell, w.pad_cell) >= 2:
+				_log.append("  blocked %s d=%d: %s" % [cell, Hex.distance(cell, w.pad_cell), e])
+	var ends_at_hub: bool = not path.is_empty() and Hex.distance(path[-1], f.hub_cell) == 1
+	_log.append("host built drill at %s + %d belts %s (reaches hub %s: %s)" % [best, path.size(), path, f.hub_cell, ends_at_hub])
+	for c in Hex.cells_in_radius(5):
+		var cell: Vector2i = w.pad_cell + c
+		if f.place_error("solar", cell, me) == "" and Hex.distance(cell, w.pad_cell) >= 2:
+			f._host_place(Net.my_id, "solar", cell, 0)
+			_log.append("host built solar at %s" % cell)
+			break
 
 
 func _fmt(r: Dictionary) -> String:

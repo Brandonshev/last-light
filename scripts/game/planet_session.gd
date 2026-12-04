@@ -60,6 +60,7 @@ var _step_sound_t := 0.0
 const PING_TIME := 4.2
 var _vote_sig := ""
 var _vote_heard := {}
+var factory: Factory          ## Umbra only
 
 
 func _ready() -> void:
@@ -106,6 +107,11 @@ func _ready() -> void:
 	hud.station_panel.closed.connect(func(): hud.station_panel.visible = false)
 	hud.vote_panel.cast.connect(_cast_vote)
 	hud.station_panel.look.connect(_choose_look)
+	if planet_id == "umbra":
+		factory = Factory.new()
+		factory.name = "Factory"
+		world.add_child(factory)
+		factory.setup(self, world)
 
 	Net.message.connect(_on_message)
 	Net.peer_joined.connect(_on_peer_joined)
@@ -138,7 +144,11 @@ func _ready() -> void:
 		get_tree().create_timer(3.0).timeout.connect(func():
 			if is_inside_tree():
 				host_achievements({}))
-	if Game.arriving:
+	if Game.arriving and Game.crashing:
+		Game.arriving = false
+		Game.crashing = false
+		_crash_landing()
+	elif Game.arriving:
 		Game.arriving = false
 		_arrive()
 	else:
@@ -167,10 +177,51 @@ func _arrive() -> void:
 	get_tree().create_timer(ARRIVE_TIME).timeout.connect(_welcome)
 
 
+## Act 3 opening: the ship comes down hard on Umbra.
+func _crash_landing() -> void:
+	_arrive_t = ARRIVE_TIME + 1.2
+	hud.set_fade(1.0)
+	hud.fade_to(0.0, 0.6)
+	Audio.set_siren(true)
+	world.play_landing(ARRIVE_TIME - 0.1)
+	var me: Node3D = avatars.get(Net.my_id)
+	if me:
+		_camera.position = me.position + CAM_OFFSET * 2.8
+		_camera.look_at(me.position)
+	shake(0.6)
+	Audio.play("launch", -2.0, 0.6)
+	hud.toast("MAYDAY - the drive is gone - going down on the moon!")
+	get_tree().create_timer(ARRIVE_TIME - 0.15).timeout.connect(func():
+		if not is_inside_tree():
+			return
+		shake(1.0)
+		Audio.set_siren(false)
+		Audio.play("land", 0.0, 0.6)
+		Audio.play("caught", -2.0, 0.8)
+		for i in 18:
+			var a := TAU * i / 18.0
+			Fx.puff(world, world.ship.position + Vector3(cos(a), 0.1, sin(a)) * randf_range(0.8, 2.2), Color(0.35, 0.33, 0.33, 0.9), 3, 0.7, 2.0)
+		Fx.burst(world, world.ship.position + Vector3(0, 0.6, 0), Color(1.0, 0.55, 0.2), 30, 1.8))
+	get_tree().create_timer(ARRIVE_TIME + 1.2).timeout.connect(func():
+		if not is_inside_tree():
+			return
+		hud.toast("Crash-landed on UMBRA. The Lumen Drive is slag - only SUNSEEDS can rebuild it.")
+		hud.coach("Press B to build. Drills go on ore, belts carry it, machines refine it. Power everything.", 9.0))
+	get_tree().create_timer(ARRIVE_TIME + 7.0).timeout.connect(func():
+		if is_inside_tree():
+			hud.toast("Salvage recovered: 18 plates, 6 glass. Spend it wisely - everything else has to be made."))
+
+
 func _welcome() -> void:
 	if not is_inside_tree():
 		return
 	var d := world.def
+	if d.id == "umbra":
+		if Game.moon != "escaped":
+			hud.toast("Umbra. Synthesise 3 Sunseeds and rebuild the LUMEN DRIVE. Press B to build.")
+		else:
+			hud.toast("Umbra: your factory kept everything you built. Sunseeds power shield segments 10-12.")
+		return
 	if d.id == "earth":
 		if not Game.ship_repaired():
 			hud.toast("The ship is wrecked. Repair the Engine, Hull and Antenna")
@@ -235,6 +286,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_F10:
 			if OS.is_debug_build():
 				_debug("oxygen")
+		KEY_F12:
+			# Debug builds only: crash straight onto Umbra.
+			if OS.is_debug_build():
+				_debug("moon")
 		KEY_F11:
 			# Debug builds only: this window keeps "holding E", so one person
 			# with two windows on one keyboard can still launch together.
@@ -259,6 +314,20 @@ func _host_debug(what: String) -> void:
 				expedition._start()
 			expedition.elapsed += 20.0
 			hud.toast("[debug] tide +20 s")
+		"moon":
+			if planet_id == "umbra" or not (expedition.is_over() or expedition.phase == Expedition.Phase.LANDED):
+				hud.toast("[debug] moon jump only works while landed")
+				return
+			for part in Planets.SHIP_PARTS:
+				if not Game.ship_parts.get(part, false):
+					_do_repair(part, false)
+			Game.unlocked = Planets.ORDER.duplicate()
+			Game.moon = ""
+			planet_id = "mire"     # pretend the crew is leaving Mire
+			_proposal = { "planet": "earth", "by": Net.my_id, "by_name": "debug", "cost": {} }
+			for id in avatars:
+				targets[id] = world.cell_center(world.pad_cell)
+			_host_travel()
 		"oxygen":
 			expedition.oxygen = 5.0
 			hud.toast("[debug] oxygen set to 5%")
@@ -332,6 +401,8 @@ func _physics_process(delta: float) -> void:
 		_host_regrow()
 		expedition.tick(delta, avatars.keys())
 		hazards.host_tick(delta, expedition.is_running(), avatars.keys())
+		if factory:
+			factory.host_tick(delta, expedition.is_running())    # only during a shift: the tide is the price
 		if not _vote.is_empty():
 			_vote.ends_in = float(_vote.ends_in) - delta
 			if _vote.ends_in <= 0.0:
@@ -525,6 +596,8 @@ func _do_repair(part: String, pay: bool) -> void:
 func _can_travel() -> String:
 	if not Game.ship_repaired():
 		return "Repair the ship first: Engine, Hull and Antenna."
+	if planet_id == "umbra" and Game.moon != "escaped":
+		return "The Lumen Drive is slag. Rebuild it at the drive console with 3 Sunseeds."
 	if expedition.is_over():
 		return ""
 	if expedition.phase != Expedition.Phase.LANDED:
@@ -544,6 +617,10 @@ func _pos(id: int) -> Vector3:
 func _open_map() -> void:
 	if not Game.ship_repaired():
 		hud.toast("The ship can't fly yet - repair it first")
+		Audio.play("error", -6.0)
+		return
+	if planet_id == "umbra" and Game.moon != "escaped":
+		hud.toast("The drive is dead. Build a factory, synthesise 3 Sunseeds and rebuild it at the LUMEN DRIVE console")
 		Audio.play("error", -6.0)
 		return
 	hud.star_map.visible = true
@@ -583,14 +660,15 @@ func _on_vote(yes: bool) -> void:
 
 
 func _host_propose(from: int, id: String) -> void:
-	if not _proposal.is_empty() or id == planet_id or not Planets.ORDER.has(id):
+	var known := Planets.ORDER.has(id) or (id == "umbra" and Game.moon == "escaped")
+	if not _proposal.is_empty() or id == planet_id or not known:
 		return
 	var reason := _can_travel()
 	if reason != "":
 		_send_toast(from, reason)
 		return
 	var cost := {}
-	if not Game.unlocked.has(id):
+	if not Game.unlocked.has(id) and id != "umbra":
 		var idx := Planets.ORDER.find(id)
 		if not Game.unlocked.has(Planets.ORDER[idx - 1]):
 			return
@@ -640,7 +718,19 @@ func _host_travel() -> void:
 			Game.bank[r] = int(Game.bank.get(r, 0)) + 1
 		Game.packs[id] = []
 	_proposal = {}
-	var data := { "planet": dest, "bank": Game.bank, "unlocked": Game.unlocked, "upgraded": not cost.is_empty() }
+	var crash := false
+	if planet_id == "mire" and Game.moon == "":
+		# Act 3: a flare cripples the ship on the way out of Mire, whatever the course.
+		crash = true
+		dest = "umbra"
+		Game.moon = "crashed"
+		if not Game.unlocked.has("umbra"):
+			Game.unlocked.append("umbra")
+		Game.factory = []
+		for r in FactoryData.SALVAGE:
+			Game.bank[r] = int(Game.bank.get(r, 0)) + int(FactoryData.SALVAGE[r])
+	var data := { "planet": dest, "bank": Game.bank, "unlocked": Game.unlocked, "upgraded": not cost.is_empty(),
+		"crash": crash, "moon": Game.moon }
 	Net.broadcast("travel", data)
 	_apply_travel(data)
 	Game.save_game()
@@ -672,6 +762,8 @@ func _apply_travel(data: Dictionary) -> void:
 	Game.unlocked = data.unlocked
 	Game.planet = str(data.planet)
 	Game.arriving = true
+	Game.moon = str(data.get("moon", Game.moon))
+	Game.crashing = bool(data.get("crash", false))
 	for id in Game.packs:
 		Game.packs[id] = []
 	hud.star_map.visible = false
@@ -680,6 +772,15 @@ func _apply_travel(data: Dictionary) -> void:
 	hud.set_danger(0.0)
 	var dest := Planets.info(Game.planet).display_name
 	hud.toast(("Ship upgraded! " if data.get("upgraded", false) else "") + "Course set for " + dest)
+	if Game.crashing:
+		# Halfway up, the flare hits.
+		get_tree().create_timer(1.1).timeout.connect(func():
+			if not is_inside_tree():
+				return
+			hud.toast("SOLAR FLARE! The drive is overloading - brace for impact!")
+			Audio.play("warn", 0.0, 0.7)
+			Audio.set_siren(true)
+			shake(1.0))
 	Audio.set_siren(false)
 	Audio.play("launch")
 	for id in avatars:   # crew boards the ship
@@ -778,6 +879,9 @@ func _cast_vote(yes: bool) -> void:
 
 
 func _host_buy(from: int, kind: String, id: String) -> void:
+	if kind == "drive":
+		_host_drive(from)
+		return
 	if planet_id != "earth" or not Game.ship_repaired() or expedition.is_running():
 		return
 	var who: String = Net.players.get(from, "Crew")
@@ -817,8 +921,29 @@ func _host_buy(from: int, kind: String, id: String) -> void:
 		_host_victory()
 
 
+## Progress for the network: the factory travels in its own messages (it can be big).
+func _net_progress() -> Dictionary:
+	var d := Game.progress_state()
+	d.erase("factory")
+	return d
+
+
+## Umbra: install 3 Sunseeds (and parts) in the drive and the ship can fly again.
+func _host_drive(from: int) -> void:
+	if planet_id != "umbra" or Game.moon == "escaped":
+		return
+	if not Game.can_afford(FactoryData.DRIVE_COST):
+		_send_toast(from, "The drive needs " + PlanetWorld.cost_text(FactoryData.DRIVE_COST).trim_prefix("Build: "))
+		return
+	Game.spend(FactoryData.DRIVE_COST)
+	Game.moon = "escaped"
+	Game.stat_add("drive")
+	_broadcast_progress("THE LUMEN DRIVE IS ALIVE! Press M for the star map - Umbra stays on it", { "kind": "drive" })
+	Game.save_game()
+
+
 func _broadcast_progress(note: String, fx: Dictionary) -> void:
-	var data := { "p": Game.progress_state(), "note": note, "fx": fx }
+	var data := { "p": _net_progress(), "note": note, "fx": fx }
 	Net.broadcast("progress", data)
 	_apply_progress(data)
 	host_achievements({})
@@ -829,6 +954,12 @@ func _apply_progress(d: Dictionary) -> void:
 	_sun.set_segments(Game.shield)
 	world.set_shield_count(Game.shield)
 	var fx: Dictionary = d.get("fx", {})
+	if fx.get("kind", "") == "drive":
+		world.fix_drive()
+		Audio.play("launch", -2.0, 1.2)
+		Audio.play("achieve", -2.0)
+		shake(0.6)
+		_map_key = ""
 	if fx.get("kind", "") == "shield":
 		Audio.play("shield", -4.0)
 		shake(0.3)
@@ -1020,7 +1151,8 @@ func _send_snapshot(to_id: int) -> void:
 	Net.send_to(to_id, "snapshot", { "nodes": nodes, "built": built, "bank": Game.bank, "packs": packs,
 		"canisters": cans, "results": expedition.results, "planet": planet_id, "unlocked": Game.unlocked,
 		"parts": Game.ship_parts, "built_all": Game.built_tiles, "proposal": _proposal,
-		"progress": Game.progress_state(), "vote": _vote, "looks": _looks_msg() })
+		"progress": _net_progress(), "vote": _vote, "looks": _looks_msg(),
+		"factory": factory.full_list() if factory else [] })
 
 
 func _on_next_pressed() -> void:
@@ -1033,6 +1165,10 @@ func _on_next_pressed() -> void:
 
 func _on_message(from_id: int, kind: String, data: Variant) -> void:
 	if _leaving:
+		return
+	if kind.begins_with("f_"):
+		if factory:
+			factory.on_message(from_id, kind, data)
 		return
 	if Net.is_host:
 		match kind:
@@ -1148,6 +1284,10 @@ func _apply_snapshot(data: Dictionary) -> void:
 		if avatars.has(int(e[0])):
 			avatars[int(e[0])].set_pack(e[1])
 	expedition.apply_canisters(data.get("canisters", []))
+	if factory:
+		factory.apply_full(data.get("factory", []))
+		if Game.moon == "escaped":
+			world.fix_drive(false)    # joined after the drive was rebuilt
 	if not data.get("results", {}).is_empty():
 		apply_results(data.results)
 	_refresh_hud()
@@ -1297,7 +1437,7 @@ func on_phase_changed(p: int) -> void:
 		shake(0.7)
 	match p:
 		Expedition.Phase.EXPLORING:
-			hud.toast("Expedition started - the tide will rise")
+			hud.toast("Shift started - the quicksilver will rise" if factory else "Expedition started - the tide will rise")
 		Expedition.Phase.RISING:
 			hud.toast("The tide is rising!")
 			Audio.play("warn")
@@ -1417,7 +1557,7 @@ func _update_expedition_hud() -> void:
 			if id != Net.my_id and not e.is_dead(id) and not world.on_pad(avatars[id].position):
 				missing.append(Net.players.get(id, "your crewmate"))
 		if missing.is_empty():
-			hud.set_launch("Hold E to launch  (%d/%d crew on the pad)" % [on_pad, avatars.size()], e.launch_progress)
+			hud.set_launch("Hold E to %s  (%d/%d crew on the pad)" % ["seal the hab and end the shift" if factory else "launch", on_pad, avatars.size()], e.launch_progress)
 		else:
 			hud.set_launch("Waiting for %s to reach the pad  (%d/%d)" % [", ".join(missing), on_pad, avatars.size()], e.launch_progress)
 	else:
@@ -1607,11 +1747,21 @@ func _update_tips() -> void:
 	elif e.phase == Expedition.Phase.RISING and Settings.take_tip("tide"):
 		tip = "The TIDE is rising (gauge, right). Get back to the ship pad before it floods!"
 	elif running and world.on_pad(me.position) and _scene_t > 8.0 and Settings.take_tip("launch"):
-		tip = "To launch, BOTH crew stand on the pad, then hold E."
+		tip = "To %s, BOTH crew stand on the pad, then hold E." % ("end the shift" if factory else "launch")
 	elif planet_id == "earth" and not Game.ship_repaired() and not running and Game.bank.values().reduce(func(a, b): return a + int(b), 0) >= 6 and Settings.take_tip("repair"):
 		tip = "Repair the ship: stand on a glowing marker next to the ship to spend the bank."
 	elif planet_id == "earth" and Game.ship_repaired() and not running and Settings.take_tip("stations"):
 		tip = "Base online! Press E at the Workshop, the Risky Tech bench and the Shield Console."
+	elif factory and _scene_t > 14.0 and factory.sim.buildings.size() <= 1 and Settings.take_tip("f_first"):
+		tip = "No ferrite yet: mine the rusty rocks by hand and bank it at the Hub. Then press B and put a Drill (2) on an ore deposit."
+	elif factory and factory.sim.buildings.size() >= 3 and Settings.take_tip("f_belts"):
+		tip = "A belt pointing INTO a machine feeds it. Machines push output onto belts pointing AWAY. R turns a belt; drag to lay a line."
+	elif factory and factory.sim.demand > factory.sim.supply + 0.01 and Settings.take_tip("f_power"):
+		tip = "POWER IS LOW: every machine slows down. Build Solar panels (0), or Generators (9) fed with helium."
+	elif factory and running and Settings.take_tip("f_tide"):
+		tip = "Quicksilver destroys items on flooded belts and stalls flooded machines. Lumen only lies in the low craters."
+	elif factory and int(Game.bank.get("sunseed", 0)) > 0 and Settings.take_tip("f_seed"):
+		tip = "A SUNSEED! The drive needs 3. Or press O in build mode to overclock a machine (+50% speed, more power)."
 	elif avatars.size() > 1 and _scene_t > 40.0 and Settings.take_tip("ping"):
 		tip = "Press Q to drop a 'come here' marker for your crewmate."
 	if tip != "":

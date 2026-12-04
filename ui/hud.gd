@@ -495,7 +495,10 @@ func set_bank(bank: Dictionary) -> void:
 	for res in _bank_rows:
 		var n := int(bank.get(res, 0))
 		_bank_rows[res].text = "%s  %d" % [Planets.RESOURCES[res].name, n]
-		_bank_rows[res].get_parent().visible = n > 0 or known.has(res)
+		if Game.planet == "umbra":
+			_bank_rows[res].get_parent().visible = known.has(res)   # only factory items matter here
+		else:
+			_bank_rows[res].get_parent().visible = n > 0 or known.has(res)
 
 
 ## parts: id -> bool. Hidden once everything is repaired.

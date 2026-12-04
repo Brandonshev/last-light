@@ -2,7 +2,7 @@ extends Node
 ## Global game state. Single source of truth for the build version.
 ## The host's copy of bank/packs is authoritative; clients mirror it.
 
-const VERSION := "v1.0.0"
+const VERSION := "v1.1.0"
 const MENU_SCENE := "res://ui/main_menu.tscn"
 const PLANET_SCENE := "res://scenes/planet.tscn"
 
@@ -39,6 +39,12 @@ var achievements := {}           ## achievement id -> true (crew-wide, saved)
 var visited: Array = []          ## planet ids the crew has landed on
 var unstable := false            ## post-game "Unstable orbit" expeditions
 var best_haul := {}              ## planet id -> most items launched in one Unstable run
+## Umbra: "" (not found yet) | "crashed" (stranded, drive dead) | "escaped" (drive rebuilt).
+var moon := ""
+## Umbra factory buildings (FactorySim.to_save()), kept by the host between visits.
+var factory: Array = []
+## True while the next scene should play the crash landing instead of a landing.
+var crashing := false
 ## Each player's look: id -> {suit, hat}. Runtime only; every player saves their own.
 var looks := {}
 
@@ -87,6 +93,9 @@ func reset_progress() -> void:
 	visited = []
 	unstable = false
 	best_haul = {}
+	moon = ""
+	factory = []
+	crashing = false
 
 
 func _process(delta: float) -> void:
@@ -104,7 +113,7 @@ func progress_state() -> Dictionary:
 		"built_tiles": built_tiles, "upgrades": upgrades, "risky": risky, "shield": shield,
 		"stats": stats, "play_time": snappedf(play_time, 0.1), "completed": completed,
 		"completion_time": completion_time, "achievements": achievements, "visited": visited,
-		"unstable": unstable, "best_haul": best_haul }
+		"unstable": unstable, "best_haul": best_haul, "moon": moon, "factory": factory }
 
 
 ## Apply state from the host or a save file (JSON turns ints into floats).
@@ -149,6 +158,9 @@ func apply_progress(d: Dictionary, include_planet := false) -> void:
 	best_haul = {}
 	for k in d.get("best_haul", {}):
 		best_haul[str(k)] = int(d.best_haul[k])
+	moon = str(d.get("moon", ""))
+	if d.has("factory"):
+		factory = d.factory
 
 
 # ------------------------------------------------------------------ saving (host only)

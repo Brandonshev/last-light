@@ -816,7 +816,7 @@ func _build_landmarks() -> void:
 	chest.look_at_from_position(chest.position, Vector3(pad.x, chest.position.y, pad.z))
 	add_child(chest)
 	var tag := Label3D.new()
-	tag.text = "Stockpile"
+	tag.text = "Hub (factory bank)" if def.id == "umbra" else "Stockpile"
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	tag.position = stockpile_pos + Vector3(0, 1.4, 0)
 	tag.font_size = 32
@@ -891,6 +891,13 @@ func _build_ship(pad: Vector3) -> void:
 			_build_stations()
 		else:
 			_build_stations(["wardrobe"])   # dress up from the very start
+	elif def.id == "umbra":
+		_build_stations(["drive"])
+		if Game.moon != "escaped":
+			# Crash-landed: the burnt-out drive shows as a hologram and the hull lists.
+			Models.override_all(ship_parts["engine"], _holo_mat)
+			ship.rotation.z = 0.16
+			ship.rotation.x = -0.08
 	# Sun shield counter painted on the ship.
 	_shield_tag = Label3D.new()
 	_shield_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -908,23 +915,26 @@ func set_shield_count(n: int) -> void:
 		_shield_tag.text = "SUN SHIELD %d/%d" % [n, Upgrades.SHIELD_SEGMENTS]
 
 
-const STATION_CELLS := { "workshop": 0, "risky": 2, "shield": 5, "wardrobe": 3 }
+const STATION_CELLS := { "workshop": 0, "risky": 2, "shield": 5, "wardrobe": 3, "drive": 4 }
 const STATION_INFO := {
 	"workshop": { "title": "WORKSHOP", "color": Color(0.6, 1.0, 0.6) },
 	"risky": { "title": "RISKY TECH", "color": Color(1.0, 0.45, 0.3) },
 	"shield": { "title": "SHIELD CONSOLE", "color": Color(0.45, 0.9, 1.0) },
 	"wardrobe": { "title": "WARDROBE", "color": Color(1.0, 0.6, 0.85) },
+	"drive": { "title": "LUMEN DRIVE", "color": Color(1.0, 0.8, 0.3) },
 }
 
 
 ## Earth base: workshop, risky tech bench and the sun shield console.
 func _build_stations(only := []) -> void:
-	if def.id != "earth":
+	if def.id != "earth" and def.id != "umbra":
 		return
 	var pad := cell_center(pad_cell)
 	var around := Hex.neighbors(pad_cell)
 	for id in STATION_CELLS:
 		if stations.has(id) or (not only.is_empty() and not only.has(id)):
+			continue
+		if (id == "drive") != (def.id == "umbra"):
 			continue
 		var c: Vector2i = around[STATION_CELLS[id]]
 		var info: Dictionary = STATION_INFO[id]
@@ -945,6 +955,9 @@ func _build_stations(only := []) -> void:
 			"wardrobe":
 				model = Models.spawn(SURVIVAL + "tent-canvas.glb", 0.8)
 				Models.tint(model, Color(1.0, 0.7, 0.9))
+			"drive":
+				model = Models.spawn(SPACE + "machine_generator.glb", 0.95)
+				Models.tint(model, Color(1.0, 0.8, 0.35))
 		model.rotation.y = atan2(-outward.x, -outward.z)
 		root.add_child(model)
 		var ring := MeshInstance3D.new()
@@ -1049,6 +1062,17 @@ func set_repair_state(part: String, affordable: bool, progress: float) -> void:
 	cyl.bottom_radius = 0.5 * progress
 
 
+## Umbra: the rebuilt Lumen Drive lights up and the hull rights itself.
+func fix_drive(animate := true) -> void:
+	Models.override_all(ship_parts["engine"], null)
+	if not animate:
+		ship.rotation = Vector3.ZERO
+		return
+	var tw := create_tween()
+	tw.tween_property(ship, "rotation", Vector3.ZERO, 1.2).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+	Fx.burst(self, ship.position + Vector3(0, 1.0, 0), Color(1.0, 0.8, 0.3), 40, 2.0)
+
+
 ## A repaired part turns solid on the ship and its marker disappears.
 func repair_part(part: String, animate := true) -> void:
 	var mk = repair_markers.get(part)
@@ -1058,6 +1082,8 @@ func repair_part(part: String, animate := true) -> void:
 		mk.node.queue_free()
 		repair_markers.erase(part)
 	var holder: Node3D = ship_parts.get(part)
+	if part == "engine" and def.id == "umbra" and Game.moon != "escaped":
+		holder = null    # the drive stays burnt out until the crew rebuilds it
 	if holder:
 		Models.override_all(holder, null)
 		if animate:
@@ -1075,6 +1101,13 @@ func repair_part(part: String, animate := true) -> void:
 ## Ship hop after a successful expedition: up, away, and back down onto the pad.
 func play_launch() -> void:
 	if ship == null:
+		return
+	if def.id == "umbra" and Game.moon != "escaped":
+		# The ship can't fly: the crew seals the hatch and the hull shudders.
+		var tw0 := create_tween()
+		for i in 4:
+			tw0.tween_property(ship, "position:x", ship.position.x + (0.06 if i % 2 == 0 else -0.06), 0.06)
+		tw0.tween_property(ship, "position:x", ship.position.x, 0.06)
 		return
 	var start := ship.position
 	var tw := create_tween()

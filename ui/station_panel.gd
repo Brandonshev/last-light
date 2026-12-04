@@ -74,6 +74,40 @@ func refresh(vote: Dictionary) -> void:
 		"risky": _risky(vote)
 		"shield": _shield()
 		"wardrobe": _wardrobe()
+		"drive": _drive()
+
+
+## Umbra: the burnt-out Lumen Drive. Installing the parts frees the ship.
+func _drive() -> void:
+	if Game.moon == "escaped":
+		var ok := _label("The Lumen Drive hums again. Press M for the star map.\nThe factory keeps everything you built: come back for more Sunseeds.", 16, GREEN)
+		ok.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ok.custom_minimum_size = Vector2(560, 0)
+		_body.add_child(ok)
+		return
+	var story := _label("The flare slagged the drive core. Nothing on the four worlds can rebuild it: it needs SUNSEEDS, cores of bottled starlight, and only a factory can make them.", 15, Color(0.85, 0.9, 1.0))
+	story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	story.custom_minimum_size = Vector2(600, 0)
+	_body.add_child(story)
+	for item in FactoryData.DRIVE_COST:
+		var need := int(FactoryData.DRIVE_COST[item])
+		var have := int(Game.bank.get(item, 0))
+		var row := _row()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		var nm := _label(Planets.RESOURCES[item].name.capitalize(), 18)
+		nm.custom_minimum_size = Vector2(160, 0)
+		row.add_child(nm)
+		row.add_child(_label("%d / %d" % [mini(have, need), need], 18, GREEN if have >= need else RED))
+		_body.add_child(row)
+	var chain := _label("Sunseed = 2 prism + 1 lens + 1 frame (Synthesizer)   ·   Prism = 3 lumen (Refinery)", 13, Color(1, 1, 1, 0.55))
+	chain.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_body.add_child(chain)
+	var b := _button("Rebuild the Lumen Drive")
+	b.custom_minimum_size = Vector2(260, 44)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.disabled = not Game.can_afford(FactoryData.DRIVE_COST)
+	b.pressed.connect(func(): buy.emit("drive", "drive"))
+	_body.add_child(b)
 
 
 func _workshop() -> void:
@@ -164,6 +198,12 @@ func _shield() -> void:
 	_body.add_child(row)
 	if n + 1 < Upgrades.SHIELD_SEGMENTS:
 		_body.add_child(_label("Next after that: " + _cost(Upgrades.SHIELD[n + 1]), 13, Color(1, 1, 1, 0.55)))
+	if cost.has("sunseed") and int(Game.bank.get("sunseed", 0)) < int(cost.sunseed):
+		var hint := _label("SUNSEEDS can't be found on any world: they have to be MADE. " +
+			("Your factory on Umbra makes them - fly back and run a shift." if Game.moon == "escaped" else "Nobody knows how... yet. Head out past Mire."), 13, Color(1.0, 0.8, 0.35))
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hint.custom_minimum_size = Vector2(560, 0)
+		_body.add_child(hint)
 
 
 ## Post-game: chase hauls in faster, richer "Unstable orbit" expeditions.

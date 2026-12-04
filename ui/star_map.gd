@@ -77,8 +77,11 @@ func _ready() -> void:
 func refresh(current: String, unlocked: Array, proposal: Dictionary, my_id: int, blocked_reason: String) -> void:
 	for c in _cards.get_children():
 		c.queue_free()
-	for i in Planets.ORDER.size():
-		var id: String = Planets.ORDER[i]
+	var order: Array = Planets.ORDER.duplicate()
+	if Game.moon == "escaped":
+		order.append("umbra")    # the factory moon stays on the map once you've escaped it
+	for i in order.size():
+		var id: String = order[i]
 		_cards.add_child(_card(id, i, current, unlocked, proposal, blocked_reason))
 	var has_prop := not proposal.is_empty()
 	var mine := has_prop and int(proposal.by) == my_id

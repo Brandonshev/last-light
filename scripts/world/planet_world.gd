@@ -40,6 +40,10 @@ var _tile_mat: StandardMaterial3D
 var _ghost_mat: StandardMaterial3D
 var _ghost_mat_ok: StandardMaterial3D
 var _rng := RandomNumberGenerator.new()
+var _env: Environment
+var _sun_light: DirectionalLight3D
+var _rim_light: DirectionalLight3D
+var _particles: Array[Node] = []
 
 
 func setup(planet: PlanetDef) -> void:
@@ -381,13 +385,19 @@ func _build_environment() -> void:
 	env.tonemap_exposure = 0.95
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.15
+	env.adjustment_contrast = 1.05
 	env.glow_enabled = true
-	env.glow_intensity = 0.25
-	env.glow_bloom = 0.02
+	env.glow_intensity = 0.3
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.0
 	env.fog_enabled = true
 	env.fog_light_color = def.fog_color
 	env.fog_density = def.fog_density
 	env.fog_sky_affect = 0.15
+	# Coloured height fog hugging the sea: each world gets its own haze.
+	env.fog_height = 0.2
+	env.fog_height_density = 0.025
+	_env = env
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -395,10 +405,42 @@ func _build_environment() -> void:
 	sun.light_color = def.sun_color
 	sun.light_energy = def.sun_energy
 	sun.shadow_enabled = true
+	sun.shadow_blur = 1.5
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 45.0
 	sun.rotation_degrees = Vector3(-50, -30, 0)
 	add_child(sun)
+	_sun_light = sun
+	# Cool back light from the opposite side: rims every silhouette, players included.
+	var rim := DirectionalLight3D.new()
+	rim.light_color = def.sky_top.lerp(Color(0.6, 0.8, 1.0), 0.5)
+	rim.light_energy = 0.25
+	rim.light_specular = 0.0          # no glare on the sea, just rims
+	rim.shadow_enabled = false
+	rim.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY   # no second sun disc in the sky
+	rim.rotation_degrees = Vector3(-25, 150, 0)
+	add_child(rim)
+	_rim_light = rim
 	_build_particles()
+	apply_quality()
+	Settings.changed.connect(apply_quality)
+
+
+## High: soft shadows, SSAO and full particles. Low: cheap enough for any MacBook.
+func apply_quality() -> void:
+	if _env == null:
+		return
+	var high := Settings.high()
+	_env.ssao_enabled = high
+	_env.ssao_radius = 1.2
+	_env.ssao_intensity = 1.4
+	_env.ssao_light_affect = 0.15
+	_env.glow_enabled = true
+	_sun_light.shadow_enabled = high
+	_sun_light.directional_shadow_max_distance = 45.0 if high else 30.0
+	for p in _particles:
+		if is_instance_valid(p) and "amount_ratio" in p:
+			p.amount_ratio = 1.0 if high else 0.4
 
 
 ## Ambient particles so each planet feels like a place, not a recolour.
@@ -474,6 +516,7 @@ func _build_particles() -> void:
 			p.scale_amount_max = 0.09
 	p.preprocess = p.lifetime
 	add_child(p)
+	_particles.append(p)
 
 
 func _build_tiles() -> void:

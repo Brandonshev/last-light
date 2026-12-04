@@ -26,6 +26,10 @@ extends Node
 ##   Vote 1: host proposes Overclocked drills, host YES, client NO -> not installed.
 ##   Vote 2: client proposes Heavy cargo pods, both YES -> installed on both screens.
 ##   Both buy workshop upgrades and shield segments; the host's save file must exist.
+##
+## --scenario=feel (step 7): host walks far away (client should get an edge arrow),
+##   client drops a ping, host opens the Esc menu + settings, then the host pushes
+##   the tide hard while both windows record frame times.
 
 var role := ""
 var target := ""
@@ -97,6 +101,8 @@ func _process(delta: float) -> void:
 			_drive_travel(s, delta)
 		elif scenario == "votes":
 			_drive_votes(s, delta)
+		elif scenario == "feel":
+			_drive_feel(s, delta)
 		else:
 			_drive(s, delta)
 	if _t > 200.0:
@@ -316,6 +322,76 @@ func _drive_votes(s: Node, delta: float) -> void:
 		_log.append("hud risky badges=%d  ship tag='%s'  stations=%d" % [s.hud._risky_row.get_child_count(), s.world._shield_tag.text, s.world.stations.size()])
 		if role == "host":
 			_log.append("save exists=%s summary='%s'" % [Game.has_save(), Game.save_summary()])
+		_report(s)
+
+
+var _frames := 0
+var _frame_sum := 0.0
+var _worst := 0.0
+var _worst_tide := 0.0
+var _worst_at := 0.0
+
+func _drive_feel(s: Node, delta: float) -> void:
+	_state_t += delta
+	var at := func(t: float) -> bool: return _state_t >= t and _state_t - delta < t
+	var w: PlanetWorld = s.world
+	var me: Node3D = s.avatars[Net.my_id]
+	if _state_t > 3.0:
+		_frames += 1
+		_frame_sum += delta
+		# Ignore the frames where this script itself saves a screenshot (GPU readback).
+		var shooting := [8.2, 10.8, 11.6].any(func(t): return _state_t > t and _state_t < t + 0.25)
+		if delta > _worst and not shooting:
+			_worst = delta
+			_worst_at = _state_t
+		if _state_t > 13.0:
+			_worst_tide = maxf(_worst_tide, delta)
+	if role == "host":
+		if at.call(1.0):
+			var far := w.pad_cell
+			var best := 0.0
+			for c in w.tiles:
+				if w.walk_level(c) < 0 or w.find_path(w.pad_cell, c).is_empty():
+					continue
+				var d := Hex.to_world(c).distance_to(Hex.to_world(w.pad_cell))
+				if d > best:
+					best = d
+					far = c
+			_goal_cell = far
+			_log.append("walking to far cell %s (%.1f m)" % [far, best])
+		if _state_t > 1.0 and _state_t < 9.0:
+			_walk(w, me, _goal_cell)
+		else:
+			Game.debug_input = Vector2.ZERO
+		if at.call(7.5):
+			s._host_ping(Net.my_id, Hex.to_world(w.pad_cell) + Vector3(26, 0, -6))
+		if at.call(10.0):
+			s.hud.toggle_pause()
+			_log.append("pause menu visible=%s" % s.hud.pause_panel.visible)
+		if at.call(10.8):
+			get_viewport().get_texture().get_image().save_png("user://autotest_host_menu.png")
+			s.hud.pause_panel.visible = false
+			s.hud.settings_panel.open()
+		if at.call(11.6):
+			get_viewport().get_texture().get_image().save_png("user://autotest_host_settings.png")
+			s.hud.settings_panel.visible = false
+		for t in [13.0, 14.5, 16.0, 17.5, 19.0, 20.5]:
+			if at.call(t):
+				s._debug("tide")
+	else:
+		Game.debug_input = Vector2.ZERO
+		if at.call(7.0):
+			s._drop_ping()
+	if at.call(8.2):
+		var arrows: Array = s.hud._pointers.items
+		_log.append("edge arrows=%d %s" % [arrows.size(), arrows.map(func(a): return a.text)])
+		_log.append("pings=%d coach='%s'" % [s._pings.size(), s.hud.coach_text()])
+		get_viewport().get_texture().get_image().save_png("user://autotest_%s_feel.png" % role)
+	if at.call(24.0) and not _done:
+		_done = true
+		_log.append("music=%s phase=%s" % [Audio._music_name, Expedition.Phase.keys()[s.expedition.phase]])
+		_log.append("frames=%d avg_fps=%.1f worst_frame=%.1f ms at t=%.1f worst_during_tide=%.1f ms" % [_frames, _frames / maxf(_frame_sum, 0.001), _worst * 1000.0, _worst_at, _worst_tide * 1000.0])
+		_log.append("nodes=%d draw_calls=%d" % [Performance.get_monitor(Performance.OBJECT_NODE_COUNT), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
 		_report(s)
 
 

@@ -19,6 +19,51 @@ const TITLE_FONT := "res://assets/kenney/fonts/Kenney Future.ttf"
 @onready var _waiting: Label = $Lobby/WaitingLabel
 var _continue_btn: Button
 var _save_label: Label
+var _settings: SettingsPanel
+
+
+## Menu backdrop: a swollen, throbbing sun rising out of a dark sea, under stars.
+class Backdrop extends Control:
+	var _t := 0.0
+	var _stars := []
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 7
+		for i in 120:
+			_stars.append([Vector2(rng.randf(), rng.randf() * 0.7), rng.randf_range(0.6, 1.8), rng.randf() * TAU])
+
+	func _process(delta: float) -> void:
+		_t += delta
+		queue_redraw()
+
+	func _draw() -> void:
+		var r := size
+		draw_rect(Rect2(Vector2.ZERO, r), Color(0.04, 0.035, 0.09))
+		# Warm haze toward the horizon.
+		for i in 12:
+			var f := float(i) / 12.0
+			draw_rect(Rect2(0, r.y * (0.45 + f * 0.55), r.x, r.y * 0.05 + 2), Color(0.55, 0.16, 0.08, 0.05 + f * 0.05))
+		for st in _stars:
+			var a: float = 0.35 + 0.35 * sin(_t * 1.3 + st[2])
+			draw_circle(Vector2(st[0].x * r.x, st[0].y * r.y), st[1], Color(1, 0.95, 0.85, a))
+		var centre := Vector2(r.x * 0.5, r.y * 1.02)
+		var base := r.y * 0.36
+		var throb := 1.0 + 0.015 * sin(_t * 2.2)
+		for i in range(8, 0, -1):
+			var k := float(i) / 8.0
+			draw_circle(centre, base * throb * (1.0 + k * 0.55), Color(1.0, 0.35 + 0.1 * (1.0 - k), 0.1, 0.05))
+		draw_circle(centre, base * throb, Color(1.0, 0.45, 0.12))
+		draw_circle(centre, base * throb * 0.82, Color(1.0, 0.6, 0.22))
+		draw_circle(centre, base * throb * 0.6, Color(1.0, 0.75, 0.4))
+		# The sea, with light streaks.
+		var sea_y := r.y * 0.86
+		draw_rect(Rect2(0, sea_y, r.x, r.y - sea_y), Color(0.06, 0.08, 0.2))
+		for i in 7:
+			var y := sea_y + 8.0 + i * 11.0
+			var w := (220.0 - i * 22.0) * (1.0 + 0.08 * sin(_t * 1.7 + i))
+			draw_line(Vector2(r.x * 0.5 - w, y), Vector2(r.x * 0.5 + w, y), Color(1.0, 0.6, 0.3, 0.5 - i * 0.06), 3.0)
 
 
 func _ready() -> void:
@@ -46,6 +91,31 @@ func _ready() -> void:
 	_lobby.add_child(_save_label)
 	_lobby.move_child(_save_label, _continue_btn.get_index() + 1)
 	$Lobby/LeaveButton.pressed.connect(_on_leave)
+	# Backdrop replaces the old flat colour blocks.
+	$Background.visible = false
+	$Sun.visible = false
+	var bd := Backdrop.new()
+	bd.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bd)
+	move_child(bd, 0)
+	var pitch := Label.new()
+	pitch.text = "Online co-op for 2  ·  harvest dying worlds  ·  bank it before the tide  ·  shield the sun"
+	pitch.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pitch.add_theme_font_size_override("font_size", 16)
+	pitch.add_theme_color_override("font_color", Color(1, 0.85, 0.6, 0.85))
+	$Header.add_child(pitch)
+	# Settings: volume, fullscreen, quality, tips.
+	var sb := Button.new()
+	sb.text = "Settings"
+	sb.custom_minimum_size = $Main/QuitButton.custom_minimum_size
+	sb.add_theme_font_size_override("font_size", 22)
+	$Main.add_child(sb)
+	$Main.move_child(sb, $Main/QuitButton.get_index())
+	_settings = SettingsPanel.new()
+	add_child(_settings)
+	sb.pressed.connect(_settings.open)
+	Audio.set_music("calm")
+	Audio.set_siren(false)
 
 	Net.room_ready.connect(_on_room_ready)
 	Net.joined_room.connect(_on_joined)
@@ -180,3 +250,9 @@ func _refresh_players() -> void:
 	_players_label.text = "Crew: " + ", ".join(lines)
 	if Net.is_host:
 		_start_btn.text = "Start" if Net.players.size() > 1 else "Start solo"
+		if _start_btn.text != "Start" and Game.has_save():
+			_start_btn.text = "New game (solo)"
+		elif Game.has_save():
+			_start_btn.text = "New game"
+		_waiting.visible = Net.players.size() < 2
+		_waiting.text = "Waiting for your crewmate to join with the code above..."

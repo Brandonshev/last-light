@@ -243,6 +243,8 @@ func apply_erupt(msg: Array) -> void:
 	Fx.burst(world, base + Vector3(0, 0.5, 0), Color(1.0, 0.55, 0.1), 30, 2.2)
 	Fx.burst(world, base + Vector3(0, 1.5, 0), Color(0.25, 0.2, 0.2), 14, 1.4)
 	Audio.play("splash", -4.0, 0.6)
+	Audio.play("erupt", -3.0)
+	session.shake(0.75)
 	for h in msg[2]:
 		var id := int(h[0])
 		var p := Vector3(float(h[1]), 0, float(h[2]))
@@ -261,7 +263,7 @@ func apply_crack(msg: Array) -> void:
 	events["crack"] = events.get("crack", 0) + 1
 	var c := Vector2i(int(msg[0]), int(msg[1]))
 	world.shake_tile(c, def.crack_delay)
-	Audio.play("error", -10.0, 1.4)
+	Audio.play("crack", -14.0, 1.4)
 
 
 func apply_break(msg: Array) -> void:
@@ -269,6 +271,8 @@ func apply_break(msg: Array) -> void:
 	var c := Vector2i(int(msg[0]), int(msg[1]))
 	world.break_tile(c)
 	Audio.play("splash", -4.0, 1.2)
+	Audio.play("crack", -4.0, 0.8)
+	session.shake(0.4)
 
 
 func apply_refreeze(msg: Array) -> void:

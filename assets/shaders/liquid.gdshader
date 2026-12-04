@@ -38,10 +38,15 @@ void fragment() {
 	foam *= 0.55 + 0.25 * step(0.0, ripple);
 	vec3 foam_col = mix(foam_color.rgb, vec3(1.0, 0.25, 0.15), danger * (0.5 + 0.5 * sin(TIME * 8.0)));
 	col = mix(col, foam_col, foam);
+	// A thin, bright glowing line exactly where the liquid touches a tile.
+	float edge = 1.0 - smoothstep(0.0, 0.045, depth);
+	// Glints that drift across the surface.
+	float glint = pow(max(0.0, sin(world_pos.x * 3.1 + t * 1.7) * sin(world_pos.z * 2.7 - t * 1.3)), 80.0);
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 	col = mix(col, foam_color.rgb, fresnel * 0.2);
 	ALBEDO = col;
 	ALPHA = clamp(mix(base_color.a, deep_color.a, deep) + foam * 0.3, 0.0, 1.0);
 	ROUGHNESS = roughness_value;
-	EMISSION = col * emission_strength * (0.8 + ripple * 0.2) + foam_col * foam * (emission_strength * 0.6 + danger * 0.8);
+	EMISSION = col * emission_strength * (0.8 + ripple * 0.2) + foam_col * foam * (emission_strength * 0.6 + danger * 0.8)
+		+ foam_col * edge * (0.55 + emission_strength * 0.5 + danger * 0.6) + foam_color.rgb * glint * 0.15;
 }

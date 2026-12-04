@@ -9,6 +9,8 @@ const SUITS := [Color(1.0, 0.6, 0.2), Color(0.25, 0.8, 1.0), Color(0.55, 1.0, 0.
 const TOOLS := { "wood": "tool-axe.glb", "stone": "tool-pickaxe.glb", "scrap": "tool-hammer.glb",
 	"gold": "tool-pickaxe-upgraded.glb", "iron": "tool-hammer-upgraded.glb", "crystal": "tool-pickaxe-upgraded.glb" }
 
+signal stepped(pos: Vector3)    ## a foot touched the ground (dust / splash / sound)
+
 var player_id := 0
 var color_index := 0
 var _body: Node3D
@@ -23,6 +25,7 @@ var _bob_t := 0.0
 var _speed := 0.0
 var _last_pos := Vector3.ZERO
 var _facing := 0.0
+var _step_n := 0
 
 
 func setup(id: int, display_name: String, index: int, is_me: bool) -> void:
@@ -84,6 +87,13 @@ func _tint_model(node: Node, c: Color) -> void:
 				if base is StandardMaterial3D:
 					var m := (base as StandardMaterial3D).duplicate()
 					m.albedo_color = m.albedo_color * c.lerp(Color.WHITE, 0.45)
+					# Bright rim in the suit colour so players pop off any terrain.
+					m.rim_enabled = true
+					m.rim = 0.85
+					m.rim_tint = 0.15
+					m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+					m.emission_enabled = true
+					m.emission = c * 0.08
 					mi.set_surface_override_material(s, m)
 		_tint_model(child, c)
 
@@ -105,6 +115,7 @@ func swing(resource: String) -> void:
 	var tw := create_tween()
 	tw.tween_property(_tool_pivot, "rotation:x", -1.6, 0.09).set_ease(Tween.EASE_OUT)
 	tw.tween_property(_tool_pivot, "rotation:x", 0.9, 0.08).set_ease(Tween.EASE_IN)
+	tw.tween_interval(0.06)          # hit pause: hold the impact for a beat
 	tw.tween_property(_tool_pivot, "rotation:x", 0.0, 0.2)
 	Fx.squash(_body, 0.08)
 
@@ -145,6 +156,10 @@ func _process(delta: float) -> void:
 	# Walk bob + waddle while moving, gentle breathing while idle.
 	if _speed > 0.4:
 		_bob_t += delta * 11.0
+		var n := int(_bob_t / PI)
+		if n != _step_n:
+			_step_n = n
+			stepped.emit(global_position + Vector3(0.12 if n % 2 else -0.12, 0, 0).rotated(Vector3.UP, _facing))
 		_body.position.y = absf(sin(_bob_t)) * 0.12
 		_body.rotation.z = sin(_bob_t) * 0.08
 	else:

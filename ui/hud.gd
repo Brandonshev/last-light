@@ -53,6 +53,41 @@ var _repair_panel: PanelContainer
 var _repair_rows := {}
 var _fade: ColorRect
 var _t := 0.0
+var _coach: PanelContainer
+var _coach_label: Label
+var _coach_t := 0.0
+var _pointers: PointerLayer
+var pause_panel: PanelContainer
+var settings_panel: SettingsPanel
+
+
+## Draws an arrow at the screen edge for each crewmate or ping that is off screen.
+class PointerLayer extends Control:
+	var items: Array = []     ## [{pos: Vector2, color: Color, text: String, kind: String}]
+	var font: Font
+
+	func _draw() -> void:
+		var r := get_viewport_rect().size
+		var centre := r * 0.5
+		for it in items:
+			var p: Vector2 = it.pos
+			var dir := (p - centre).normalized()
+			var col: Color = it.color
+			var tip := p
+			# Triangle pointing outwards plus a soft disc behind it.
+			draw_circle(tip - dir * 18.0, 22.0, Color(0.03, 0.04, 0.1, 0.75))
+			var side := Vector2(-dir.y, dir.x)
+			var pts := PackedVector2Array([tip, tip - dir * 22.0 + side * 12.0, tip - dir * 22.0 - side * 12.0])
+			draw_colored_polygon(pts, col)
+			var txt: String = it.text
+			if font and txt != "":
+				var size := 15
+				var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+				var at := tip - dir * 52.0 - Vector2(w * 0.5, -5)
+				at.x = clampf(at.x, 6.0, r.x - w - 6.0)
+				at.y = clampf(at.y, 18.0, r.y - 6.0)
+				draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 5, Color(0, 0, 0, 0.8))
+				draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col.lightened(0.3))
 
 const O2_W := 420.0
 const TIDE_H := 260.0
@@ -79,10 +114,28 @@ func _ready() -> void:
 	_build_bottom()
 	# --- room info ---
 	_room = _label("", 13, Color(0.8, 0.85, 1, 0.8))
-	_room.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 14)
-	_room.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_room.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_room.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 14)
+	_room.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(_room)
+	# --- off-screen crewmate / ping arrows ---
+	_pointers = PointerLayer.new()
+	_pointers.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pointers.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pointers.font = ThemeDB.fallback_font
+	add_child(_pointers)
+	# --- first-time tips ---
+	_coach = PanelContainer.new()
+	_coach.add_theme_stylebox_override("panel", UiTheme.box(Color(0.08, 0.07, 0.02, 0.9), UiTheme.GOLD, 14, 10))
+	_coach.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 172)
+	_coach.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_coach.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_coach.visible = false
+	add_child(_coach)
+	_coach_label = _label("", 19, Color(1, 0.95, 0.8))
+	_coach_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_coach_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_coach_label.custom_minimum_size = Vector2(560, 0)
+	_coach.add_child(_coach_label)
 	# --- toast ---
 	_toast = _label("", 22, Color(1, 1, 1))
 	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 118)
@@ -96,11 +149,77 @@ func _ready() -> void:
 	add_child(station_panel)
 	vote_panel = VotePanel.new()
 	add_child(vote_panel)
+	_build_pause()
 	_fade = ColorRect.new()
 	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_fade.color = Color(0, 0, 0, 0)
 	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_fade)
+
+
+## Esc menu. The game keeps running (it's online co-op): this only covers the screen.
+func _build_pause() -> void:
+	pause_panel = PanelContainer.new()
+	pause_panel.visible = false
+	pause_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	pause_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	pause_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	add_child(pause_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	vb.custom_minimum_size = Vector2(300, 0)
+	pause_panel.add_child(vb)
+	vb.add_child(UiTheme.title("MENU"))
+	var note := _label("The game keeps running for your crewmate", 13, UiTheme.DIM)
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(note)
+	for spec in [["Resume (Esc)", func(): pause_panel.visible = false],
+			["Settings", func():
+				pause_panel.visible = false
+				settings_panel.open()],
+			["Leave game", func(): menu_pressed.emit()]]:
+		var b := Button.new()
+		b.text = spec[0]
+		b.custom_minimum_size = Vector2(260, 44)
+		b.pressed.connect(spec[1])
+		vb.add_child(b)
+	settings_panel = SettingsPanel.new()
+	add_child(settings_panel)
+
+
+func toggle_pause() -> void:
+	if settings_panel.visible:
+		settings_panel.visible = false
+		return
+	pause_panel.visible = not pause_panel.visible
+	Audio.play("open" if pause_panel.visible else "close", -6.0)
+
+
+func menu_open() -> bool:
+	return pause_panel.visible or settings_panel.visible
+
+
+## A first-time tip in a gold bubble under the phase banner.
+func coach(text: String, seconds := 7.0) -> void:
+	_coach_label.text = text
+	_coach_t = seconds
+	_coach.visible = true
+	_coach.modulate.a = 0.0
+	_coach.pivot_offset = _coach.size * 0.5
+	_coach.scale = Vector2(0.85, 0.85)
+	var tw := _coach.create_tween().set_parallel(true)
+	tw.tween_property(_coach, "modulate:a", 1.0, 0.2)
+	tw.tween_property(_coach, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	Audio.play("tip", -10.0)
+
+
+func coach_text() -> String:
+	return _coach_label.text if _coach.visible else ""
+
+
+func set_pointers(items: Array) -> void:
+	_pointers.items = items
+	_pointers.queue_redraw()
 
 
 func _build_bank() -> void:
@@ -302,6 +421,14 @@ func _process(delta: float) -> void:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
 	_danger.color.a = _danger_level * (0.10 + 0.08 * sin(_t * 6.0))
+	_coach.modulate.a = 0.0 if menu_open() else _coach.modulate.a
+	if _coach_t > 0.0:
+		_coach_t -= delta
+		_coach.position.y = 172.0 + sin(_t * 3.0) * 3.0
+		if _coach_t <= 0.4:
+			_coach.modulate.a = maxf(0.0, _coach_t / 0.4)
+		if _coach_t <= 0.0:
+			_coach.visible = false
 	if _flash.color.a > 0.0:
 		_flash.color.a = maxf(0.0, _flash.color.a - delta * 0.8)
 
@@ -441,7 +568,7 @@ func set_launch(text: String, progress: float) -> void:
 
 
 func set_room(code: String, crew: int) -> void:
-	_room.text = "Room %s  ·  Crew %d\nWASD move · E launch / use · M star map · Esc leave" % [code if code != "" else "LAN", crew]
+	_room.text = "Room %s  ·  Crew %d\nWASD move · E launch / use · Q ping · M star map · Esc menu" % [code if code != "" else "LAN", crew]
 
 
 func update_hint(text: String) -> void:
@@ -578,15 +705,8 @@ func _panel(add := true) -> PanelContainer:
 
 
 func _box() -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.06, 0.05, 0.14, 0.72)
-	sb.set_corner_radius_all(10)
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 8
-	sb.content_margin_bottom = 8
-	sb.border_color = Color(1, 0.8, 0.45, 0.35)
-	sb.set_border_width_all(2)
+	var sb := UiTheme.box(Color(0.05, 0.06, 0.14, 0.74), UiTheme.BORDER, 10, 8)
+	sb.shadow_size = 4
 	return sb
 
 

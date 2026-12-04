@@ -52,6 +52,14 @@ var _vote := {}              ## risky-tech vote in progress (host-authoritative,
 var _yield_acc := {}         ## host: id -> fractional bonus items (solar sails)
 var _sun: SunRig
 var _panel_key := ""
+var _shake := 0.0            ## camera trauma 0..1 (squared for the offset)
+var _pings := []             ## [{node, id, pos, until}]
+var _tip_t := 0.0
+var _scene_t := 0.0
+var _step_sound_t := 0.0
+const PING_TIME := 4.2
+var _vote_sig := ""
+var _vote_heard := {}
 
 
 func _ready() -> void:
@@ -88,7 +96,7 @@ func _ready() -> void:
 	add_child(hud)
 	hud.liquid_color = world.def.liquid_color
 	hud.next_pressed.connect(_on_next_pressed)
-	hud.menu_pressed.connect(func(): Game.return_to_menu(""))
+	hud.menu_pressed.connect(func(): Game.return_to_menu("You left the game."))
 	hud.map_pressed.connect(_open_map)
 	hud.star_map.propose.connect(_on_propose)
 	hud.star_map.vote.connect(_on_vote)
@@ -121,6 +129,7 @@ func _ready() -> void:
 	if me:
 		_camera.position = me.position + CAM_OFFSET
 		_camera.look_at(me.position)
+	Fx.prewarm(world, world.ship.position + Vector3(0, 1.0, 0))
 	if Game.arriving:
 		Game.arriving = false
 		_arrive()
@@ -139,6 +148,14 @@ func _arrive() -> void:
 		_camera.position = me.position + CAM_OFFSET * 2.4
 		_camera.look_at(me.position)
 	Audio.play("launch", -6.0, 0.8)
+	get_tree().create_timer(ARRIVE_TIME - 0.15).timeout.connect(func():
+		if not is_inside_tree():
+			return
+		shake(0.55)
+		Audio.play("land", -4.0, 0.8)
+		for i in 10:
+			var a := TAU * i / 10.0
+			Fx.puff(world, world.ship.position + Vector3(cos(a), 0.1, sin(a)) * 1.3, Color(0.85, 0.8, 0.7, 0.8), 3, 0.5, 1.2))
 	get_tree().create_timer(ARRIVE_TIME).timeout.connect(_welcome)
 
 
@@ -163,7 +180,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif hud.star_map.visible:
 				_close_map()
 			else:
-				Game.return_to_menu("You left the game.")
+				hud.toggle_pause()
+		KEY_Q:
+			_drop_ping()
 		KEY_M, KEY_TAB:
 			if hud.star_map.visible:
 				_close_map()
@@ -355,6 +374,16 @@ func _process(delta: float) -> void:
 	if me and not _cam_override:
 		_camera.position = _camera.position.lerp(me.position + CAM_OFFSET, 1.0 - exp(-(2.5 if _arrive_t > 0.0 else 5.0) * delta))
 		_camera.look_at(_camera.position - CAM_OFFSET + Vector3(0, 0.6, 0))
+	_shake = maxf(0.0, _shake - delta * 1.6)
+	var k2 := _shake * _shake
+	_camera.h_offset = k2 * 0.45 * sin(_time * 47.0)
+	_camera.v_offset = k2 * 0.35 * cos(_time * 39.0)
+	_scene_t += delta
+	_update_pointers()
+	_tip_t -= delta
+	if _tip_t <= 0.0:
+		_tip_t = 0.3
+		_update_tips()
 	if _leaving:
 		return
 	_update_ghosts()
@@ -775,6 +804,9 @@ func _apply_progress(d: Dictionary) -> void:
 	_sun.set_segments(Game.shield)
 	world.set_shield_count(Game.shield)
 	var fx: Dictionary = d.get("fx", {})
+	if fx.get("kind", "") == "shield":
+		Audio.play("shield", -4.0)
+		shake(0.3)
 	if fx.get("kind", "") == "shield" and world.stations.has("shield"):
 		Fx.burst(world, world.stations.shield.pos + Vector3(0, 1.0, 0), Color(0.5, 0.95, 1.0), 30, 1.6)
 		Audio.play("launch", -8.0, 1.4)
@@ -846,11 +878,21 @@ func _apply_vote(v: Dictionary) -> void:
 	_vote = v
 	hud.vote_panel.show_vote(v, Net.my_id, Net.players)
 	_panel_key = ""
-	Audio.play("warn", -8.0, 1.3)
+	var sig := str(v.get("id", "")) + str(v.get("action", ""))
+	if sig != _vote_sig:
+		_vote_sig = sig
+		_vote_heard = {}
+		Audio.play("vote", -4.0)
+	var votes: Dictionary = v.get("votes", {})
+	for key in votes:
+		if not _vote_heard.has(key):
+			_vote_heard[key] = true
+			Audio.play("vote_yes" if bool(votes[key]) else "vote_no", -4.0)
 
 
 func _apply_vote_end(d: Dictionary) -> void:
 	_vote = {}
+	_vote_sig = ""
 	hud.vote_panel.visible = false
 	_panel_key = ""
 	if bool(d.ok):
@@ -878,6 +920,8 @@ func _apply_victory(d: Dictionary) -> void:
 	hud.toast("THE SUN SHIELD IS COMPLETE")
 	Audio.play("launch", 0.0, 0.7)
 	_sun.play_finale()
+	shake(0.8)
+	Audio.play("shield", 0.0, 0.7)
 	# Earth's tide falls back for good.
 	if planet_id == "earth":
 		_calm_earth(world.def)
@@ -985,6 +1029,9 @@ func _on_message(from_id: int, kind: String, data: Variant) -> void:
 				_host_vote_start(from_id, str(data.get("id", "")), str(data.get("action", "")))
 			"vote_cast":
 				_host_vote_cast(from_id, bool(data))
+			"ping":
+				if data is Array and data.size() >= 2:
+					_host_ping(from_id, Vector3(float(data[0]), 0, float(data[1])))
 		return
 	match kind:
 		"state": _apply_state(data)
@@ -1008,6 +1055,7 @@ func _on_message(from_id: int, kind: String, data: Variant) -> void:
 		"vote": _apply_vote(data)
 		"vote_end": _apply_vote_end(data)
 		"victory": _apply_victory(data)
+		"ping": _apply_ping(data)
 		_: hazards.on_message(kind, data)
 
 
@@ -1087,6 +1135,8 @@ func _apply_hit(msg: Array) -> void:
 	if a:
 		a.face_towards(n.pos)
 		a.swing(res)
+		if pid == Net.my_id:
+			shake(0.22)
 		var info: Dictionary = Planets.RESOURCES[res]
 		Fx.fly_pickup(world, res, n.pos + Vector3(0, 0.7, 0), a, func():
 			if is_instance_valid(a):
@@ -1123,6 +1173,7 @@ func _apply_built(msg: Array) -> void:
 	Game.record_built(planet_id, c)
 	world.build_tile(c)
 	Audio.play("build")
+	shake(0.3)
 	Fx.float_text(world, Hex.to_world(c, world.tiles[c].level) + Vector3(0, 1.5, 0), "Land raised!", Color(0.6, 1, 0.6), 64)
 	hud.toast("New land rose from the sea")
 	_refresh_hud()
@@ -1205,6 +1256,12 @@ func _apply_restart() -> void:
 func on_phase_changed(p: int) -> void:
 	hud.set_phase(Expedition.PHASE_TEXT[p], p)
 	Audio.set_siren(p == Expedition.Phase.EVACUATE)
+	var running := p in [Expedition.Phase.EXPLORING, Expedition.Phase.RISING, Expedition.Phase.EVACUATE]
+	Audio.set_music("tense" if running else "calm")
+	if p == Expedition.Phase.LAUNCHED:
+		shake(0.45)
+	elif p == Expedition.Phase.LOST:
+		shake(0.7)
 	match p:
 		Expedition.Phase.EXPLORING:
 			hud.toast("Expedition started - the tide will rise")
@@ -1261,6 +1318,7 @@ func _ensure_avatar(id: int) -> void:
 	a.name = "Player%d" % id
 	world.add_child(a)
 	a.setup(id, Net.players.get(id, "Player"), index, id == Net.my_id)
+	a.stepped.connect(_on_step.bind(id))
 	a.position = _spawn_point(id)
 	avatars[id] = a
 	if Net.is_host:
@@ -1317,7 +1375,14 @@ func _update_expedition_hud() -> void:
 		if not e.is_dead(id) and world.on_pad(avatars[id].position):
 			on_pad += 1
 	if e.is_running() and me and world.on_pad(me.position):
-		hud.set_launch("Hold E to launch  (%d/%d crew on the pad)" % [on_pad, avatars.size()], e.launch_progress)
+		var missing := []
+		for id in avatars:
+			if id != Net.my_id and not e.is_dead(id) and not world.on_pad(avatars[id].position):
+				missing.append(Net.players.get(id, "your crewmate"))
+		if missing.is_empty():
+			hud.set_launch("Hold E to launch  (%d/%d crew on the pad)" % [on_pad, avatars.size()], e.launch_progress)
+		else:
+			hud.set_launch("Waiting for %s to reach the pad  (%d/%d)" % [", ".join(missing), on_pad, avatars.size()], e.launch_progress)
 	else:
 		hud.set_launch("", 0.0)
 
@@ -1371,3 +1436,144 @@ func _hint_text() -> String:
 
 static func flat_dist(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()
+
+
+# ============================================================== feel: shake, steps, pings, tips
+
+## Add camera trauma (0..1). Bigger events stack up to a full shake.
+func shake(amount: float) -> void:
+	_shake = clampf(maxf(_shake, amount), 0.0, 1.0)
+
+
+func _on_step(pos: Vector3, id: int) -> void:
+	if not is_instance_valid(world) or _arrive_t > 0.0:
+		return
+	var c := world.cell_at(pos)
+	var t = world.tiles.get(c)
+	if t == null:
+		return
+	var wet: bool = world.liquid_level > float(t.level) - 0.08
+	if wet:
+		Fx.puff(world, Vector3(pos.x, world.liquid_level * Hex.LEVEL_H + 0.05, pos.z), Color(world.def.foam_color, 0.85), 5, 0.2, 1.6)
+	else:
+		Fx.puff(world, pos + Vector3(0, 0.05, 0), Color(world.def.top_color(t.level).lightened(0.35), 0.7), 3, 0.18, 0.6)
+	if id == Net.my_id and _scene_t - _step_sound_t > 0.18:
+		_step_sound_t = _scene_t
+		var kind: String = "splash" if wet else ({ "glacis": "step_snow", "cinder": "step_hard" }.get(planet_id, "step_grass"))
+		Audio.play(kind, -24.0 if wet else -17.0, 1.4 if wet else 1.0)
+
+
+## Q: drop a "come here" marker where the mouse points (or at your feet).
+func _drop_ping() -> void:
+	var me: Node3D = avatars.get(Net.my_id)
+	if me == null or hud.menu_open():
+		return
+	var at := me.position
+	var mouse := get_viewport().get_mouse_position()
+	var rect := get_viewport().get_visible_rect()
+	if rect.has_point(mouse):
+		var from := _camera.project_ray_origin(mouse)
+		var dir := _camera.project_ray_normal(mouse)
+		var plane := Plane(Vector3.UP, me.position.y)
+		var hit = plane.intersects_ray(from, dir)
+		if hit != null and Vector2(hit.x - me.position.x, hit.z - me.position.z).length() < 18.0:
+			at = hit
+	if Net.is_host:
+		_host_ping(Net.my_id, at)
+	else:
+		Net.send_to_host("ping", [snappedf(at.x, 0.01), snappedf(at.z, 0.01)])
+
+
+func _host_ping(from_id: int, at: Vector3) -> void:
+	var msg := [from_id, snappedf(at.x, 0.01), snappedf(at.z, 0.01)]
+	Net.broadcast("ping", msg)
+	_apply_ping(msg)
+
+
+func _apply_ping(msg: Array) -> void:
+	var id := int(msg[0])
+	var pos := Vector3(float(msg[1]), 0, float(msg[2]))
+	pos.y = world.surface_y(pos)
+	var a: Avatar = avatars.get(id)
+	var col: Color = Avatar.SUITS[a.color_index % Avatar.SUITS.size()] if a else Color.WHITE
+	var who: String = Net.players.get(id, "Crew")
+	var node := Fx.ping_marker(world, pos, col, "Come here!" if id == Net.my_id else who + ": come here!")
+	_pings = _pings.filter(func(p): return int(p.id) != id)
+	_pings.append({ "node": node, "id": id, "pos": pos + Vector3(0, 1.0, 0), "until": _scene_t + PING_TIME, "color": col, "who": who })
+	Audio.play("ping", -2.0)
+	if id != Net.my_id:
+		hud.toast("%s wants you over here!" % who)
+
+
+## Edge-of-screen arrows for the other player and any pings you can't see.
+func _update_pointers() -> void:
+	var items := []
+	var r := get_viewport().get_visible_rect().size
+	var targets_list := []
+	for id in avatars:
+		if id == Net.my_id or not avatars[id].visible:
+			continue
+		var a: Avatar = avatars[id]
+		targets_list.append([a.position + Vector3(0, 1.0, 0), Avatar.SUITS[a.color_index % Avatar.SUITS.size()], Net.players.get(id, "Crew")])
+	_pings = _pings.filter(func(p): return _scene_t < float(p.until))
+	for p in _pings:
+		targets_list.append([p.pos, p.color, "Ping (%s)" % p.who])
+	var margin := 34.0
+	for t in targets_list:
+		var wp: Vector3 = t[0]
+		var behind := _camera.is_position_behind(wp)
+		var sp := _camera.unproject_position(wp)
+		if not behind and sp.x > margin and sp.x < r.x - margin and sp.y > margin and sp.y < r.y - margin:
+			continue
+		var centre := r * 0.5
+		var d := sp - centre
+		if behind:
+			d = -d
+		if d.length() < 1.0:
+			d = Vector2(0, 1)
+		# Clamp onto the screen border along the direction from the centre.
+		var sx := (r.x * 0.5 - margin) / maxf(absf(d.x), 0.001)
+		var sy := (r.y * 0.5 - margin) / maxf(absf(d.y), 0.001)
+		var edge := centre + d * minf(sx, sy)
+		var me: Node3D = avatars.get(Net.my_id)
+		var dist := 0.0
+		if me:
+			dist = flat_dist(me.position, wp)
+		items.append({ "pos": edge, "color": t[1], "text": "%s  %dm" % [t[2], int(dist)] })
+	hud.set_pointers(items)
+
+
+## First-time tips: one short line at a time, only when it matters.
+func _update_tips() -> void:
+	if hud.coach_text() != "" or _leaving or hud.menu_open():
+		return
+	var me: Avatar = avatars.get(Net.my_id)
+	if me == null or _arrive_t > 0.0:
+		return
+	var e := expedition
+	var pack: Array = Game.packs.get(Net.my_id, [])
+	var running := e.is_running()
+	var tip := ""
+	if _scene_t > 1.5 and Settings.take_tip("move"):
+		tip = "WASD to move. Walk up to trees and rocks: you harvest them automatically."
+		if planet_id == "earth" and not Game.ship_repaired():
+			tip = "Your ship is wrecked! " + tip
+	elif not _vote.is_empty() or (not _proposal.is_empty() and hud.star_map.visible):
+		if Settings.take_tip("confirm"):
+			tip = "Big decisions need BOTH of you: press Y to agree or N to refuse."
+	elif running and Settings.take_tip("oxygen"):
+		tip = "The OXYGEN bar (top) is SHARED: it drains for both of you. Blue canisters refill it."
+	elif pack.size() > 0 and Settings.take_tip("deposit"):
+		tip = "Carry it to the STOCKPILE to bank it for the crew, or launch with it. The tide takes anything you're still holding."
+	elif e.phase == Expedition.Phase.RISING and Settings.take_tip("tide"):
+		tip = "The TIDE is rising (gauge, right). Get back to the ship pad before it floods!"
+	elif running and world.on_pad(me.position) and _scene_t > 8.0 and Settings.take_tip("launch"):
+		tip = "To launch, BOTH crew stand on the pad, then hold E."
+	elif planet_id == "earth" and not Game.ship_repaired() and not running and Game.bank.values().reduce(func(a, b): return a + int(b), 0) >= 6 and Settings.take_tip("repair"):
+		tip = "Repair the ship: stand on a glowing marker next to the ship to spend the bank."
+	elif planet_id == "earth" and Game.ship_repaired() and not running and Settings.take_tip("stations"):
+		tip = "Base online! Press E at the Workshop, the Risky Tech bench and the Shield Console."
+	elif avatars.size() > 1 and _scene_t > 40.0 and Settings.take_tip("ping"):
+		tip = "Press Q to drop a 'come here' marker for your crewmate."
+	if tip != "":
+		hud.coach(tip)

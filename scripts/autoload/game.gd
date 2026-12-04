@@ -1,9 +1,10 @@
 extends Node
 ## Global game state. Single source of truth for the build version.
+## The host's copy of bank/packs is authoritative; clients mirror it.
 
-const VERSION := "v0.2.0"
+const VERSION := "v0.3.0"
 const MENU_SCENE := "res://ui/main_menu.tscn"
-const ARENA_SCENE := "res://scenes/test_arena.tscn"
+const PLANET_SCENE := "res://scenes/planet.tscn"
 
 ## Shown once by the main menu (e.g. "The host left the game.").
 var menu_message := ""
@@ -12,10 +13,17 @@ var session_started := false
 ## Set by tests/autotest.gd to drive movement without a keyboard.
 var debug_input = null
 
+## The SHARED bank both players contribute to and spend from.
+var bank := {}
+## Each player's backpack: id -> Array of resource names. Lost if caught by the tide.
+var packs := {}
+var pack_capacity := 8
+
 var _version_label: Label
 
 
 func _ready() -> void:
+	reset_progress()
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--autotest="):
 			add_child(load("res://tests/autotest.gd").new())
@@ -35,13 +43,38 @@ func _ready() -> void:
 	layer.add_child(_version_label)
 
 
+func reset_progress() -> void:
+	bank = { "wood": 0, "stone": 0, "scrap": 0 }
+	packs = {}
+	pack_capacity = 8
+
+
+func can_afford(cost: Dictionary) -> bool:
+	for r in cost:
+		if int(bank.get(r, 0)) < int(cost[r]):
+			return false
+	return true
+
+
+func spend(cost: Dictionary) -> void:
+	for r in cost:
+		bank[r] = int(bank.get(r, 0)) - int(cost[r])
+
+
+func set_bank(b: Dictionary) -> void:
+	for r in b:
+		bank[r] = int(b[r])
+
+
 func return_to_menu(message := "") -> void:
 	menu_message = message
 	session_started = false
+	debug_input = null
+	reset_progress()
 	Net.leave()
 	get_tree().change_scene_to_file(MENU_SCENE)
 
 
 func start_session() -> void:
 	session_started = true
-	get_tree().change_scene_to_file(ARENA_SCENE)
+	get_tree().change_scene_to_file(PLANET_SCENE)

@@ -1,0 +1,43 @@
+class_name PlanetDef
+extends RefCounted
+## Everything that makes a planet different is data in here.
+## The generator (PlanetWorld) turns it into tiles, nodes and visuals.
+
+var id := ""
+var display_name := ""
+var seed := 1
+
+# --- shape -----------------------------------------------------------------
+var radius := 5                  ## hex radius of the main island
+var edge_noise := 0.35           ## how ragged the coastline is (0 = perfect hexagon)
+var max_level := 6               ## tallest hill (in levels)
+var base_level := 3              ## flattened base area height
+var expansions := 8              ## locked ghost tiles around the island
+var expansion_costs: Array = []  ## [{wood:5}, {stone:4, wood:2}, ...] cycled/escalated
+
+# --- look ------------------------------------------------------------------
+## Top colour per height band: index = level (clamped to the last entry).
+var top_colors: Array[Color] = []
+var side_color := Color(0.45, 0.3, 0.2)
+var sky_top := Color(0.3, 0.5, 0.8)
+var sky_horizon := Color(0.95, 0.7, 0.5)
+var sun_color := Color(1.0, 0.8, 0.6)
+var sun_energy := 1.4
+var fog_color := Color(0.8, 0.7, 0.6)
+var ambient := Color(0.6, 0.6, 0.7)
+var decorations: Array[String] = []   ## model paths scattered on grass tiles
+
+# --- liquid / hazard ---------------------------------------------------------
+var liquid_type := "water"       ## water | lava | meltwater | acid
+var liquid_color := Color(0.15, 0.45, 0.75, 0.8)
+var liquid_emission := 0.0
+var liquid_start_level := 0.5    ## in terrain levels
+var hazard_type := "none"        ## none | geysers | cracking_ice | spores
+
+# --- resources -----------------------------------------------------------------
+## type -> {resource, hp, regrow, models[], height, bands:[min,max level], count, color}
+var node_types := {}
+
+
+func top_color(level: int) -> Color:
+	return top_colors[clampi(level, 0, top_colors.size() - 1)]

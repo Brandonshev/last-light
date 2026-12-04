@@ -17,6 +17,8 @@ const TITLE_FONT := "res://assets/kenney/fonts/Kenney Future.ttf"
 @onready var _players_label: Label = $Lobby/PlayersLabel
 @onready var _start_btn: Button = $Lobby/StartButton
 @onready var _waiting: Label = $Lobby/WaitingLabel
+var _continue_btn: Button
+var _save_label: Label
 
 
 func _ready() -> void:
@@ -29,6 +31,20 @@ func _ready() -> void:
 	_code.text_changed.connect(_on_code_changed)
 	$Main/QuitButton.pressed.connect(func(): get_tree().quit())
 	_start_btn.pressed.connect(_on_start)
+	# Host choice: continue the saved world or start fresh.
+	_continue_btn = Button.new()
+	_continue_btn.text = "Continue"
+	_continue_btn.custom_minimum_size = _start_btn.custom_minimum_size
+	_continue_btn.visible = false
+	_continue_btn.pressed.connect(_on_continue)
+	_lobby.add_child(_continue_btn)
+	_lobby.move_child(_continue_btn, _start_btn.get_index())
+	_save_label = Label.new()
+	_save_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_save_label.add_theme_color_override("font_color", Color(0.8, 0.9, 1.0))
+	_save_label.visible = false
+	_lobby.add_child(_save_label)
+	_lobby.move_child(_save_label, _continue_btn.get_index() + 1)
 	$Lobby/LeaveButton.pressed.connect(_on_leave)
 
 	Net.room_ready.connect(_on_room_ready)
@@ -93,6 +109,13 @@ func _on_room_ready(code: String) -> void:
 	_lobby.visible = true
 	_start_btn.visible = true
 	_waiting.visible = false
+	var has_save := Game.has_save()
+	_continue_btn.visible = has_save
+	_save_label.visible = has_save
+	_save_label.text = Game.save_summary()
+	_start_btn.text = "New game" if has_save else "Start"
+	if has_save:
+		_continue_btn.grab_focus()
 	var lan := ", ".join(Net.lan_addresses)
 	if code != "":
 		_code_caption.text = "ROOM CODE - share it with your crewmate"
@@ -109,6 +132,8 @@ func _on_joined() -> void:
 	_main.visible = false
 	_lobby.visible = true
 	_start_btn.visible = false
+	_continue_btn.visible = false
+	_save_label.visible = false
 	_waiting.visible = true
 	_code_caption.text = "ROOM"
 	_code_label.text = Net.room_code if Net.room_code != "" else "LAN"
@@ -130,6 +155,15 @@ func _on_leave() -> void:
 
 
 func _on_start() -> void:
+	Game.reset_progress()        # new game (the old save is replaced at the first autosave)
+	Net.broadcast("start")
+	Game.start_session()
+
+
+func _on_continue() -> void:
+	if not Game.load_game():
+		_save_label.text = "Could not read the save file - starting fresh."
+		Game.reset_progress()
 	Net.broadcast("start")
 	Game.start_session()
 

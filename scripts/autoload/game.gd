@@ -2,7 +2,7 @@ extends Node
 ## Global game state. Single source of truth for the build version.
 ## The host's copy of bank/packs is authoritative; clients mirror it.
 
-const VERSION := "v0.5.0"
+const VERSION := "v0.6.0"
 const MENU_SCENE := "res://ui/main_menu.tscn"
 const PLANET_SCENE := "res://scenes/planet.tscn"
 
@@ -18,7 +18,9 @@ var debug_hold := false
 var bank := {}
 ## Each player's backpack: id -> Array of resource names. Lost if caught by the tide.
 var packs := {}
-var pack_capacity := 8
+## Backpack size comes from upgrades and risky tech.
+var pack_capacity: int:
+	get: return Upgrades.pack_capacity()
 ## Campaign progress (shared; host authoritative, mirrored on clients).
 var planet := "earth"
 var unlocked: Array = ["earth"]
@@ -26,6 +28,15 @@ var ship_parts := {}             ## part id -> true once repaired
 var built_tiles := {}            ## planet id -> [[x, y], ...] raised expansion tiles
 ## True while the next planet scene should play the landing sequence.
 var arriving := false
+var upgrades := {}               ## workshop upgrade id -> level
+var risky := {}                  ## risky tech id -> true while installed
+var shield := 0                  ## sun shield segments built (of 12)
+var stats := {}
+var play_time := 0.0             ## seconds played on this save (host clock)
+var completed := false
+var completion_time := 0.0
+
+const SAVE_PATH := "user://last_light_save.json"
 
 var _version_label: Label
 
@@ -54,12 +65,113 @@ func _ready() -> void:
 func reset_progress() -> void:
 	bank = { "wood": 0, "stone": 0, "scrap": 0, "gold": 0, "iron": 0, "crystal": 0 }
 	packs = {}
-	pack_capacity = 8
 	planet = "earth"
 	unlocked = ["earth"]
 	ship_parts = {}
 	built_tiles = {}
 	arriving = false
+	upgrades = {}
+	risky = {}
+	shield = 0
+	stats = { "expeditions": 0, "launches": 0, "floods": 0, "items": 0, "caught": 0 }
+	play_time = 0.0
+	completed = false
+	completion_time = 0.0
+
+
+func _process(delta: float) -> void:
+	if session_started and Net.is_host:
+		play_time += delta
+
+
+func stat_add(key: String, n := 1) -> void:
+	stats[key] = int(stats.get(key, 0)) + n
+
+
+## Everything shared and persistent, as plain JSON-friendly data.
+func progress_state() -> Dictionary:
+	return { "bank": bank, "planet": planet, "unlocked": unlocked, "ship_parts": ship_parts,
+		"built_tiles": built_tiles, "upgrades": upgrades, "risky": risky, "shield": shield,
+		"stats": stats, "play_time": snappedf(play_time, 0.1), "completed": completed,
+		"completion_time": completion_time }
+
+
+## Apply state from the host or a save file (JSON turns ints into floats).
+func apply_progress(d: Dictionary, include_planet := false) -> void:
+	if d.has("bank"):
+		set_bank(d.bank)
+	if include_planet and d.has("planet"):
+		planet = str(d.planet)
+	unlocked = []
+	for id in d.get("unlocked", ["earth"]):
+		unlocked.append(str(id))
+	ship_parts = {}
+	for k in d.get("ship_parts", {}):
+		ship_parts[str(k)] = bool(d.ship_parts[k])
+	built_tiles = {}
+	for k in d.get("built_tiles", {}):
+		var list := []
+		for e in d.built_tiles[k]:
+			list.append([int(e[0]), int(e[1])])
+		built_tiles[str(k)] = list
+	upgrades = {}
+	for k in d.get("upgrades", {}):
+		upgrades[str(k)] = int(d.upgrades[k])
+	risky = {}
+	for k in d.get("risky", {}):
+		if bool(d.risky[k]):
+			risky[str(k)] = true
+	shield = int(d.get("shield", 0))
+	stats = {}
+	for k in d.get("stats", {}):
+		stats[str(k)] = int(d.stats[k])
+	play_time = float(d.get("play_time", play_time))
+	completed = bool(d.get("completed", false))
+	completion_time = float(d.get("completion_time", 0.0))
+
+
+# ------------------------------------------------------------------ saving (host only)
+
+func save_game() -> void:
+	if not Net.is_host or not session_started:
+		return
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f == null:
+		push_warning("Could not save: %s" % FileAccess.get_open_error())
+		return
+	var d := progress_state()
+	d["version"] = VERSION
+	f.store_string(JSON.stringify(d, "	"))
+
+
+func has_save() -> bool:
+	return FileAccess.file_exists(SAVE_PATH)
+
+
+func read_save() -> Dictionary:
+	if not has_save():
+		return {}
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	return parsed if parsed is Dictionary else {}
+
+
+func load_game() -> bool:
+	var d := read_save()
+	if d.is_empty():
+		return false
+	reset_progress()
+	apply_progress(d, true)
+	return true
+
+
+## One line for the menu: "Shield 3/12 · 2 planets · 12:30 played".
+func save_summary() -> String:
+	var d := read_save()
+	if d.is_empty():
+		return ""
+	var t := int(d.get("play_time", 0))
+	return "Shield %d/12  ·  %d planets  ·  %d:%02d played%s" % [int(d.get("shield", 0)), d.get("unlocked", []).size(),
+		t / 60, t % 60, "  ·  COMPLETE" if d.get("completed", false) else ""]
 
 
 func ship_repaired() -> bool:

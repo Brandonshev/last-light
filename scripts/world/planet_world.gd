@@ -29,6 +29,9 @@ var ship_parts := {}
 ## Ship part id -> {node, pos, label, ring} repair marker on the pad (Earth only).
 var repair_markers := {}
 var nose_debris: Node3D
+## Earth base stations once the ship flies: id -> {pos, node}
+var stations := {}
+var _shield_tag: Label3D
 ## Glacis: cells of cracked ice that give way after being stepped on.
 var cracked := {}
 var _holo_mat: StandardMaterial3D
@@ -779,8 +782,6 @@ func _build_landmarks() -> void:
 	tag.modulate = Color(1, 0.9, 0.6)
 	add_child(tag)
 	var props := [[SURVIVAL + "tent-canvas.glb", 1.3, 3], [SURVIVAL + "campfire-pit.glb", 0.45, 4]]
-	if Game.ship_repaired():
-		props.append([SURVIVAL + "workbench.glb", 0.8, 0])
 	for i in props.size():
 		var c: Vector2i = around[props[i][2]]
 		if not tiles.has(c):
@@ -843,6 +844,92 @@ func _build_ship(pad: Vector3) -> void:
 		for part in MARKER_CELLS:
 			if not Game.ship_parts.get(part, false):
 				_make_repair_marker(part, around[MARKER_CELLS[part]], pad)
+		if Game.ship_repaired():
+			_build_stations()
+	# Sun shield counter painted on the ship.
+	_shield_tag = Label3D.new()
+	_shield_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_shield_tag.position = Vector3(0, ship_height + 0.55, 0)
+	_shield_tag.font_size = 30
+	_shield_tag.pixel_size = 0.01
+	_shield_tag.outline_size = 8
+	_shield_tag.modulate = Color(0.55, 0.95, 1.0)
+	ship.add_child(_shield_tag)
+	set_shield_count(Game.shield)
+
+
+func set_shield_count(n: int) -> void:
+	if _shield_tag:
+		_shield_tag.text = "SUN SHIELD %d/%d" % [n, Upgrades.SHIELD_SEGMENTS]
+
+
+const STATION_CELLS := { "workshop": 0, "risky": 2, "shield": 5 }
+const STATION_INFO := {
+	"workshop": { "title": "WORKSHOP", "color": Color(0.6, 1.0, 0.6) },
+	"risky": { "title": "RISKY TECH", "color": Color(1.0, 0.45, 0.3) },
+	"shield": { "title": "SHIELD CONSOLE", "color": Color(0.45, 0.9, 1.0) },
+}
+
+
+## Earth base: workshop, risky tech bench and the sun shield console.
+func _build_stations() -> void:
+	if not stations.is_empty() or def.id != "earth":
+		return
+	var pad := cell_center(pad_cell)
+	var around := Hex.neighbors(pad_cell)
+	for id in STATION_CELLS:
+		var c: Vector2i = around[STATION_CELLS[id]]
+		var info: Dictionary = STATION_INFO[id]
+		var root := Node3D.new()
+		var base := cell_center(c)
+		var outward := (base - pad) * Vector3(1, 0, 1)
+		root.position = base + outward.normalized() * 0.25
+		add_child(root)
+		var model: Node3D
+		match id:
+			"workshop":
+				model = Models.spawn(SURVIVAL + "workbench-anvil.glb", 0.75)
+			"risky":
+				model = Models.spawn(SPACE + "machine_generator.glb", 0.95)
+				Models.tint(model, Color(1.0, 0.55, 0.45))
+			"shield":
+				model = Models.spawn(SPACE + "machine_wireless.glb", 1.0)
+		model.rotation.y = atan2(-outward.x, -outward.z)
+		root.add_child(model)
+		var ring := MeshInstance3D.new()
+		var tor := TorusMesh.new()
+		tor.inner_radius = 0.55
+		tor.outer_radius = 0.62
+		ring.mesh = tor
+		ring.scale = Vector3(1, 0.2, 1)
+		ring.position.y = 0.04
+		var rm := StandardMaterial3D.new()
+		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rm.albedo_color = info.color
+		ring.material_override = rm
+		root.add_child(ring)
+		var label := Label3D.new()
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.position.y = 1.45
+		label.font_size = 28
+		label.pixel_size = 0.01
+		label.outline_size = 8
+		label.no_depth_test = true
+		label.modulate = info.color
+		label.text = info.title
+		root.add_child(label)
+		stations[id] = { "pos": root.position, "node": root }
+		if id == "risky":
+			var warn := Label3D.new()
+			warn.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			warn.position.y = 1.15
+			warn.font_size = 18
+			warn.pixel_size = 0.01
+			warn.outline_size = 6
+			warn.no_depth_test = true
+			warn.modulate = Color(1, 0.85, 0.3)
+			warn.text = "both crew must agree"
+			root.add_child(warn)
 
 
 func _make_repair_marker(part: String, c: Vector2i, pad: Vector3) -> void:
@@ -930,6 +1017,8 @@ func repair_part(part: String, animate := true) -> void:
 	if part == "antenna" and nose_debris:
 		nose_debris.queue_free()
 		nose_debris = null
+	if Game.ship_repaired():
+		_build_stations()
 
 
 ## Ship hop after a successful expedition: up, away, and back down onto the pad.

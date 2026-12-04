@@ -20,6 +20,12 @@ extends Node
 ##   proposes Cinder (paying the upgrade), client confirms -> both fly to Cinder.
 ##   On Cinder both harvest gold and launch; the CLIENT unlocks everything (debug)
 ##   and proposes Glacis, the host confirms -> both fly to Glacis, harvest iron, launch.
+##
+## --scenario=votes tests the Earth base (step 6):
+##   host debug-repairs the ship (F7) and adds materials (F6).
+##   Vote 1: host proposes Overclocked drills, host YES, client NO -> not installed.
+##   Vote 2: client proposes Heavy cargo pods, both YES -> installed on both screens.
+##   Both buy workshop upgrades and shield segments; the host's save file must exist.
 
 var role := ""
 var target := ""
@@ -89,6 +95,8 @@ func _process(delta: float) -> void:
 				_go("t_start" if s.planet_id == "earth" else "p_wait")
 		if scenario == "travel":
 			_drive_travel(s, delta)
+		elif scenario == "votes":
+			_drive_votes(s, delta)
 		else:
 			_drive(s, delta)
 	if _t > 200.0:
@@ -266,6 +274,49 @@ func _drive_travel(s: Node, delta: float) -> void:
 			if s.planet_id == "glacis" and _state_t > 1.5 and not _done:
 				_done = true
 				_report(s)
+
+
+var _vote_seen := {}
+
+func _drive_votes(s: Node, delta: float) -> void:
+	_state_t += delta
+	Game.debug_input = Vector2.ZERO
+	var at := func(t: float) -> bool: return _state_t >= t and _state_t - delta < t
+	# React to each vote once: drills -> host yes / client no; cargo -> both yes.
+	if not s._vote.is_empty():
+		var key: String = s._vote.id + s._vote.action
+		if not _vote_seen.has(key):
+			_vote_seen[key] = _state_t
+		elif _state_t - float(_vote_seen[key]) > 1.0 and not _vote_seen.has(key + "_cast"):
+			_vote_seen[key + "_cast"] = true
+			var yes: bool = not (s._vote.id == "drills" and role == "join")
+			_log.append("vote %s %s: panel=%s, I vote %s" % [s._vote.action, s._vote.id, s.hud.vote_panel.visible, "YES" if yes else "NO"])
+			if s._vote.id == "drills":
+				get_viewport().get_texture().get_image().save_png("user://autotest_%s_vote.png" % role)
+			s._cast_vote(yes)
+	if role == "host":
+		if at.call(2.0):
+			s._debug("repair")
+			s._debug("rich")
+		if at.call(4.0):
+			s._request_vote("drills", "install")
+		if at.call(14.0):
+			s._request_buy("upgrade", "backpack")
+			s._request_buy("shield", "segment")
+	else:
+		if at.call(9.0):
+			_log.append("after vote 1: risky=%s" % [Game.risky])
+			s._request_vote("cargo", "install")
+		if at.call(15.0):
+			s._request_buy("upgrade", "move")
+			s._request_buy("shield", "segment")
+	if at.call(20.0) and not _done:
+		_done = true
+		_log.append("risky=%s upgrades=%s shield=%d pack_capacity=%d" % [Game.risky, Game.upgrades, Game.shield, Game.pack_capacity])
+		_log.append("hud risky badges=%d  ship tag='%s'  stations=%d" % [s.hud._risky_row.get_child_count(), s.world._shield_tag.text, s.world.stations.size()])
+		if role == "host":
+			_log.append("save exists=%s summary='%s'" % [Game.has_save(), Game.save_summary()])
+		_report(s)
 
 
 func _go(st: String) -> void:

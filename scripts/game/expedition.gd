@@ -61,13 +61,38 @@ func is_dead(id: int) -> bool:
 ## Tide height (terrain levels) after `t` seconds: slow, then faster, and it
 ## reaches just over the pad when the time runs out.
 func tide_level(t: float) -> float:
-	var u := clampf(t / def.tide_duration, 0.0, 1.2)
+	var u := clampf(tide_clock(t) / def.tide_duration, 0.0, 1.2)
 	var top := world.pad_level() + 0.3
 	return def.liquid_start_level + (top - def.liquid_start_level) * pow(u, def.tide_power)
 
 
+## Risky tech bends the tide clock: pumps delay it, solar sails speed it up.
+func tide_clock(t: float) -> float:
+	return maxf(0.0, t - Upgrades.tide_delay()) * Upgrades.tide_speed()
+
+
+func run_length() -> float:
+	return def.tide_duration / Upgrades.tide_speed() + Upgrades.tide_delay()
+
+
 func time_left() -> float:
-	return maxf(0.0, def.tide_duration - elapsed)
+	return maxf(0.0, run_length() - elapsed)
+
+
+func max_oxygen() -> float:
+	return Upgrades.oxygen_max()
+
+
+## Seconds from now until the liquid covers a tile of `level` (-1 if it never will).
+func time_until_level(level: int) -> float:
+	var top := world.pad_level() + 0.3
+	var need := (level - 0.12 - def.liquid_start_level) / (top - def.liquid_start_level)
+	if need <= 0.0:
+		return 0.0
+	if need > 1.2:
+		return -1.0
+	var clock := def.tide_duration * pow(need, 1.0 / def.tide_power)
+	return maxf(0.0, clock / Upgrades.tide_speed() + Upgrades.tide_delay() - elapsed)
 
 
 # ============================================================== host
@@ -78,7 +103,7 @@ func tick(delta: float, ids: Array) -> void:
 			health[id] = 100.0
 	match phase:
 		Phase.LANDED:
-			oxygen = 100.0
+			oxygen = max_oxygen()
 			var all_off := ids.size() > 0
 			for id in ids:
 				if world.on_pad(session.targets[id]):
@@ -101,10 +126,10 @@ func _tick_running(delta: float, ids: Array) -> void:
 	stats.time = elapsed
 	world.set_liquid_level(tide_level(elapsed))
 	# Phase from the tide.
-	var u := elapsed / def.tide_duration
+	var u := tide_clock(elapsed) / def.tide_duration
 	if phase == Phase.EXPLORING and u >= def.calm_fraction:
 		_set_phase(Phase.RISING)
-	if phase != Phase.EVACUATE and (world.liquid_level >= world.pad_level() - 1.3 or time_left() <= 30.0):
+	if phase != Phase.EVACUATE and (world.liquid_level >= world.pad_level() - 1.3 or time_left() <= Upgrades.evacuate_warning()):
 		_set_phase(Phase.EVACUATE)
 	# Shared oxygen: drains per player away from the ship, refills at the pad.
 	var anyone_on_pad := false
@@ -117,10 +142,10 @@ func _tick_running(delta: float, ids: Array) -> void:
 			health[id] = minf(100.0, health[id] + SUIT_REPAIR * delta)
 		else:
 			var extra: float = session.hazards.oxygen_drain_at(session.targets[id]) if session.hazards else 0.0
-			oxygen -= (def.o2_drain + (def.o2_harvest if harvesting[id] > 0.0 else 0.0) + extra) * delta
+			oxygen -= (def.o2_drain + (def.o2_harvest if harvesting[id] > 0.0 else 0.0)) * Upgrades.oxygen_drain_mult() * delta + extra * delta
 	if anyone_on_pad:
 		oxygen += PAD_REFILL * delta
-	oxygen = clampf(oxygen, 0.0, 100.0)
+	oxygen = clampf(oxygen, 0.0, max_oxygen())
 	# Empty tank hurts everyone outside.
 	for id in ids:
 		if dead.has(id):
@@ -149,7 +174,7 @@ func _tick_running(delta: float, ids: Array) -> void:
 			continue
 		for id in ids:
 			if not dead.has(id) and session.flat_dist(session.targets[id], c.pos) < CANISTER_RANGE:
-				oxygen = minf(100.0, oxygen + CANISTER_O2)
+				oxygen = minf(max_oxygen(), oxygen + CANISTER_O2)
 				var msg := [c.id, id]
 				Net.broadcast("canister", msg)
 				apply_canister(msg)
@@ -171,6 +196,7 @@ func _caught(id: int, reason: String) -> void:
 	for r in pack:
 		stats.lost[r] = stats.lost.get(r, 0) + 1
 	Game.packs[id] = []
+	Game.stat_add("caught")
 	dead[id] = RESPAWN_TIME
 	health[id] = 0.0
 	var msg := [id, reason, pack]
@@ -185,19 +211,24 @@ func _finish(success: bool, ids: Array) -> void:
 			if success:
 				Game.bank[r] = Game.bank.get(r, 0) + 1
 				stats.collected[r] = stats.collected.get(r, 0) + 1
+				Game.stat_add("items")
 			else:
 				stats.lost[r] = stats.lost.get(r, 0) + 1
 		Game.packs[id] = []
 	launch_progress = 0.0
+	Game.stat_add("expeditions")
+	Game.stat_add("launches" if success else "floods")
 	_set_phase(Phase.LAUNCHED if success else Phase.LOST)
 	results = { "success": success, "collected": stats.collected, "lost": stats.lost,
 		"time": snappedf(elapsed, 0.1), "bank": Game.bank, "planet": def.display_name }
 	Net.broadcast("results", results)
 	session.apply_results(results)
+	Game.save_game()
 
 
 func record_collected(res: String) -> void:
 	stats.collected[res] = stats.collected.get(res, 0) + 1
+	Game.stat_add("items")
 
 
 func _spawn_canisters() -> void:
@@ -232,7 +263,7 @@ func _set_phase(p: Phase) -> void:
 func reset() -> void:
 	phase = Phase.LANDED
 	elapsed = 0.0
-	oxygen = 100.0
+	oxygen = max_oxygen()
 	launch_progress = 0.0
 	dead.clear()
 	for id in health:

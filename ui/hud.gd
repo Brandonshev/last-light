@@ -11,6 +11,7 @@ extends CanvasLayer
 signal next_pressed
 signal menu_pressed
 signal map_pressed
+signal keep_playing
 
 const FONT := "res://assets/kenney/fonts/Kenney Future.ttf"
 
@@ -44,6 +45,10 @@ var _results_body: VBoxContainer
 var _danger_level := 0.0
 var liquid_color := Color(0.2, 0.55, 0.9)
 var star_map: StarMap
+var station_panel: StationPanel
+var vote_panel: VotePanel
+var _risky_row: HBoxContainer
+var _risky_key := ""
 var _repair_panel: PanelContainer
 var _repair_rows := {}
 var _fade: ColorRect
@@ -87,6 +92,10 @@ func _ready() -> void:
 	_build_results()
 	star_map = StarMap.new()
 	add_child(star_map)
+	station_panel = StationPanel.new()
+	add_child(station_panel)
+	vote_panel = VotePanel.new()
+	add_child(vote_panel)
 	_fade = ColorRect.new()
 	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_fade.color = Color(0, 0, 0, 0)
@@ -159,6 +168,10 @@ func _build_oxygen() -> void:
 	_phase = _label("", 18, Color(1, 1, 1))
 	_phase.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_phase)
+	_risky_row = HBoxContainer.new()
+	_risky_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_risky_row.add_theme_constant_override("separation", 6)
+	box.add_child(_risky_row)
 
 
 func _build_tide() -> void:
@@ -338,12 +351,31 @@ func set_pack(items: Array, capacity: int) -> void:
 		c.queue_free()
 	for i in capacity:
 		var slot := ColorRect.new()
-		slot.custom_minimum_size = Vector2(16, 16)
+		slot.custom_minimum_size = Vector2(16, 16) if capacity <= 12 else (Vector2(11, 16) if capacity <= 20 else Vector2(7, 16))
 		slot.color = Planets.RESOURCES[items[i]].color if i < items.size() else Color(1, 1, 1, 0.12)
 		_pack_slots.add_child(slot)
 
 
-func set_oxygen(pct: float) -> void:
+## Active risky tech as icons under the oxygen bar (same on both screens).
+func set_risky(active: Dictionary) -> void:
+	var key := str(active.keys())
+	if key == _risky_key:
+		return
+	_risky_key = key
+	for c in _risky_row.get_children():
+		c.queue_free()
+	if active.is_empty():
+		return
+	var tag := _label("RISKY TECH", 12, Color(1, 0.55, 0.4))
+	tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_risky_row.add_child(tag)
+	for id in Upgrades.RISKY:
+		if active.has(id):
+			var b := StationPanel.make_badge(Upgrades.RISKY[id], 30)
+			_risky_row.add_child(b)
+
+
+func set_oxygen(pct: float, capacity := 100.0) -> void:
 	_o2_fill.size.x = O2_W * clampf(pct / 100.0, 0.0, 1.0)
 	var low := pct < 25.0
 	_o2_fill.color = Color(1.0, 0.35, 0.3) if low else Color(0.3, 0.85, 1.0).lerp(Color(1.0, 0.85, 0.3), clampf((50.0 - pct) / 25.0, 0.0, 1.0))
@@ -351,7 +383,7 @@ func set_oxygen(pct: float) -> void:
 		_o2_fill.modulate.a = 0.6 + 0.4 * sin(_t * 10.0)
 	else:
 		_o2_fill.modulate.a = 1.0
-	_o2_label.text = "SHARED OXYGEN  %d%%" % roundi(pct) if pct > 0.0 else "SHARED OXYGEN EMPTY - SUITS FAILING"
+	_o2_label.text = ("SHARED OXYGEN  %d%%" % roundi(pct) + ("  ·  TANK %d" % roundi(capacity) if absf(capacity - 100.0) > 0.5 else "")) if pct > 0.0 else "SHARED OXYGEN EMPTY - SUITS FAILING"
 
 
 func set_phase(text: String, phase: int) -> void:
@@ -362,7 +394,7 @@ func set_phase(text: String, phase: int) -> void:
 
 
 ## level/pad_level are in terrain levels; seconds_left -1 = not started, -2 = run over.
-func set_tide(level: float, pad_level: int, you_level: int, seconds_left: float) -> void:
+func set_tide(level: float, pad_level: int, you_level: int, seconds_left: float, gauge := 1, tile_in := -1.0) -> void:
 	var top := float(pad_level) + 1.0
 	var frac := clampf(level / top, 0.0, 1.0)
 	_tide_fill.size = Vector2(46, TIDE_H * frac)
@@ -373,7 +405,15 @@ func set_tide(level: float, pad_level: int, you_level: int, seconds_left: float)
 	var danger := level > pad_level - 1.3
 	_tide_fill.color = Color(0.9, 0.3, 0.25) if danger else Color(liquid_color, 1.0)
 	if seconds_left >= 0.0:
-		_tide_label.text = "Pad floods\nin %d:%02d" % [int(seconds_left) / 60, int(seconds_left) % 60]
+		var shown := seconds_left
+		var approx := ""
+		if gauge <= 0:
+			# Basic gauge: rounded up to the next 15 s.
+			shown = ceilf(seconds_left / 15.0) * 15.0
+			approx = "~"
+		_tide_label.text = "Pad floods\nin %s%d:%02d" % [approx, int(shown) / 60, int(shown) % 60]
+		if gauge >= 2 and tile_in >= 0.0 and you_level >= 0:
+			_tide_label.text += "\nYour tile\n%d:%02d" % [int(tile_in) / 60, int(tile_in) % 60]
 		_tide_label.add_theme_color_override("font_color", Color(1, 0.45, 0.35) if seconds_left < 30.0 else Color.WHITE)
 	else:
 		_tide_label.text = "Run over" if seconds_left < -1.5 else "Calm"
@@ -401,7 +441,7 @@ func set_launch(text: String, progress: float) -> void:
 
 
 func set_room(code: String, crew: int) -> void:
-	_room.text = "Room %s  ·  Crew %d\nWASD move · E launch · M star map · Esc leave" % [code if code != "" else "LAN", crew]
+	_room.text = "Room %s  ·  Crew %d\nWASD move · E launch / use · M star map · Esc leave" % [code if code != "" else "LAN", crew]
 
 
 func update_hint(text: String) -> void:
@@ -460,6 +500,51 @@ func show_results(r: Dictionary, is_host: bool) -> void:
 
 func hide_results() -> void:
 	_results.visible = false
+
+
+## End screen once the 12th shield segment is in place.
+func show_completion(st: Dictionary, seconds: float) -> void:
+	for c in _results_body.get_children():
+		c.queue_free()
+	var title := _label("THE SUN IS SHIELDED", 30, Color(1.0, 0.9, 0.5))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if _font:
+		title.add_theme_font_override("font", _font)
+	_results_body.add_child(title)
+	var sub := _label("The tides are falling back. Earth will see another spring.", 16, Color(0.85, 0.9, 1.0))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_results_body.add_child(sub)
+	var t := int(seconds)
+	var lines := [
+		["Time taken", "%d:%02d" % [t / 60, t % 60]],
+		["Expeditions", "%d  (%d launched, %d flooded)" % [int(st.get("expeditions", 0)), int(st.get("launches", 0)), int(st.get("floods", 0))]],
+		["Materials banked", str(int(st.get("items", 0)))],
+		["Times caught", str(int(st.get("caught", 0)))],
+		["Upgrades bought", str(int(st.get("upgrades", 0)))],
+		["Planets reached", str(int(st.get("planets", 1)))],
+	]
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 24)
+	for l in lines:
+		grid.add_child(_label(l[0], 17, Color(0.7, 0.85, 1.0)))
+		grid.add_child(_label(l[1], 17))
+	var center := CenterContainer.new()
+	center.add_child(grid)
+	_results_body.add_child(center)
+	var btn := Button.new()
+	btn.text = "Keep playing"
+	btn.custom_minimum_size = Vector2(200, 44)
+	btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	btn.add_theme_font_size_override("font_size", 18)
+	btn.pressed.connect(func():
+		_results.visible = false
+		keep_playing.emit())
+	_results_body.add_child(btn)
+	_results.visible = true
+	_results.scale = Vector2.ONE * 0.85
+	_results.pivot_offset = _results.size / 2
+	_results.create_tween().tween_property(_results, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_BACK)
 
 
 func _result_line(title: String, items: Dictionary, color: Color) -> Control:

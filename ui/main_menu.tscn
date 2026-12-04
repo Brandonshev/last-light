@@ -28,76 +28,153 @@ anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
 offset_left = -420.0
-offset_top = -120.0
+offset_top = -110.0
 offset_right = 420.0
 grow_horizontal = 2
 grow_vertical = 0
 color = Color(1, 0.45, 0.15, 0.35)
 
-[node name="Menu" type="VBoxContainer" parent="."]
+[node name="Header" type="VBoxContainer" parent="."]
 layout_mode = 1
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -200.0
-offset_top = -170.0
-offset_right = 200.0
-offset_bottom = 170.0
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 40.0
+offset_bottom = 150.0
 grow_horizontal = 2
-grow_vertical = 2
-theme_override_constants/separation = 14
 
-[node name="Title" type="Label" parent="Menu"]
+[node name="Title" type="Label" parent="Header"]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.78, 0.35, 1)
 theme_override_font_sizes/font_size = 64
 text = "Last Light"
 horizontal_alignment = 1
 
-[node name="Subtitle" type="Label" parent="Menu"]
+[node name="Subtitle" type="Label" parent="Header"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.75, 0.8, 1, 0.8)
 theme_override_font_sizes/font_size = 18
 text = "The sun is dying. The tide is rising."
 horizontal_alignment = 1
 
-[node name="Spacer" type="Control" parent="Menu"]
-custom_minimum_size = Vector2(0, 24)
-layout_mode = 2
+[node name="Main" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -210.0
+offset_top = -110.0
+offset_right = 210.0
+offset_bottom = 230.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 12
 
-[node name="HostButton" type="Button" parent="Menu"]
+[node name="NameEdit" type="LineEdit" parent="Main"]
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+placeholder_text = "Your name"
+alignment = 1
+max_length = 16
+
+[node name="HostButton" type="Button" parent="Main"]
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
 text = "Host"
 
-[node name="JoinButton" type="Button" parent="Menu"]
+[node name="JoinRow" type="HBoxContainer" parent="Main"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="CodeEdit" type="LineEdit" parent="Main/JoinRow"]
 custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 22
+placeholder_text = "Room code or IP"
+alignment = 1
+max_length = 40
+
+[node name="JoinButton" type="Button" parent="Main/JoinRow"]
+custom_minimum_size = Vector2(120, 48)
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
 text = "Join"
 
-[node name="QuitButton" type="Button" parent="Menu"]
+[node name="QuitButton" type="Button" parent="Main"]
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
 text = "Quit"
 
-[node name="VersionLabel" type="Label" parent="."]
+[node name="Status" type="Label" parent="Main"]
+custom_minimum_size = Vector2(0, 50)
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.6, 0.5, 1)
+theme_override_font_sizes/font_size = 16
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Lobby" type="VBoxContainer" parent="."]
+visible = false
 layout_mode = 1
-anchors_preset = 3
-anchor_left = 1.0
-anchor_top = 1.0
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = -216.0
-offset_top = -40.0
-offset_right = -16.0
-offset_bottom = -12.0
-grow_horizontal = 0
-grow_vertical = 0
-theme_override_colors/font_color = Color(1, 1, 1, 0.6)
-text = "v0.0.0"
-horizontal_alignment = 2
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -260.0
+offset_top = -130.0
+offset_right = 260.0
+offset_bottom = 250.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 8
+
+[node name="CodeCaption" type="Label" parent="Lobby"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.8, 1, 0.8)
+theme_override_font_sizes/font_size = 18
+text = "ROOM CODE"
+horizontal_alignment = 1
+
+[node name="CodeLabel" type="Label" parent="Lobby"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.85, 0.4, 1)
+theme_override_font_sizes/font_size = 96
+text = "----"
+horizontal_alignment = 1
+
+[node name="LanLabel" type="Label" parent="Lobby"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.8, 1, 0.7)
+theme_override_font_sizes/font_size = 15
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="PlayersLabel" type="Label" parent="Lobby"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+horizontal_alignment = 1
+
+[node name="StartButton" type="Button" parent="Lobby"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "Start"
+
+[node name="WaitingLabel" type="Label" parent="Lobby"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.8, 1, 0.8)
+theme_override_font_sizes/font_size = 16
+text = "Waiting for the host to start..."
+horizontal_alignment = 1
+
+[node name="LeaveButton" type="Button" parent="Lobby"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Leave"

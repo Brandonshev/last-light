@@ -20,3 +20,6 @@ server/config.local.*
 .DS_Store
 Thumbs.db
 *.tmp
+
+# Local logs
+*.log

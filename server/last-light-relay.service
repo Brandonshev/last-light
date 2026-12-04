@@ -1,0 +1,22 @@
+[Unit]
+Description=Last Light WebSocket relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=RELAY_PORT=8790
+Environment=RELAY_MAX_PLAYERS=2
+ExecStart=/usr/bin/python3 /opt/last-light-relay/relay.py
+Restart=always
+RestartSec=2
+# Sandboxing: runs as a throwaway user with no write access to the system.
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

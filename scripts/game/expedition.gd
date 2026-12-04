@@ -36,7 +36,8 @@ var holding := {}                ## host: id -> bool (launch key held)
 var harvesting := {}             ## host: id -> seconds of "recently swung"
 var canisters: Array = []        ## {id, cell, pos, taken, node}
 var stats := { "collected": {}, "lost": {}, "time": 0.0 }
-var results := {}                ## filled when the run ends
+var results := {}
+var min_o2 := 1.0             ## host: lowest shared oxygen fraction this expedition
 
 
 func setup(s: Node, w: PlanetWorld) -> void:
@@ -115,6 +116,7 @@ func tick(delta: float, ids: Array) -> void:
 
 
 func _start() -> void:
+	min_o2 = 1.0
 	elapsed = 0.0
 	stats = { "collected": {}, "lost": {}, "time": 0.0 }
 	_spawn_canisters()
@@ -146,6 +148,7 @@ func _tick_running(delta: float, ids: Array) -> void:
 	if anyone_on_pad:
 		oxygen += PAD_REFILL * delta
 	oxygen = clampf(oxygen, 0.0, max_oxygen())
+	min_o2 = minf(min_o2, oxygen / max_oxygen())
 	# Empty tank hurts everyone outside.
 	for id in ids:
 		if dead.has(id):
@@ -212,6 +215,7 @@ func _finish(success: bool, ids: Array) -> void:
 				Game.bank[r] = Game.bank.get(r, 0) + 1
 				stats.collected[r] = stats.collected.get(r, 0) + 1
 				Game.stat_add("items")
+				Game.stat_add("banked_" + str(r))
 			else:
 				stats.lost[r] = stats.lost.get(r, 0) + 1
 		Game.packs[id] = []
@@ -221,6 +225,19 @@ func _finish(success: bool, ids: Array) -> void:
 	_set_phase(Phase.LAUNCHED if success else Phase.LOST)
 	results = { "success": success, "collected": stats.collected, "lost": stats.lost,
 		"time": snappedf(elapsed, 0.1), "bank": Game.bank, "planet": def.display_name }
+	# Unstable orbit: score chasing, best haul per planet.
+	var total := 0
+	for r in stats.collected:
+		total += int(stats.collected[r])
+	if Game.unstable:
+		results["unstable"] = true
+		results["haul"] = total
+		if success and total > int(Game.best_haul.get(def.id, 0)):
+			Game.best_haul[def.id] = total
+			results["new_best"] = true
+		results["best"] = int(Game.best_haul.get(def.id, 0))
+	session.host_achievements({ "success": success, "items": total, "time_left": time_left(),
+		"min_o2": min_o2, "unstable": Game.unstable })
 	Net.broadcast("results", results)
 	session.apply_results(results)
 	Game.save_game()
@@ -229,6 +246,7 @@ func _finish(success: bool, ids: Array) -> void:
 func record_collected(res: String) -> void:
 	stats.collected[res] = stats.collected.get(res, 0) + 1
 	Game.stat_add("items")
+	Game.stat_add("banked_" + res)
 
 
 func _spawn_canisters() -> void:

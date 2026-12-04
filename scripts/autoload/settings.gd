@@ -11,6 +11,8 @@ var music_volume := 0.6
 var fullscreen := false
 var quality := "high"          ## "high" | "low"
 var tips := true               ## first-time contextual tips
+var look_suit := ""            ## my chosen suit ("" = default for my slot)
+var look_hat := "none"         ## my chosen hat
 var _tips_shown := {}          ## per launch, so every new player sees them once
 
 
@@ -33,6 +35,8 @@ func _load() -> void:
 	fullscreen = bool(cf.get_value("video", "fullscreen", fullscreen))
 	quality = "low" if str(cf.get_value("video", "quality", quality)) == "low" else "high"
 	tips = bool(cf.get_value("game", "tips", tips))
+	look_suit = str(cf.get_value("look", "suit", look_suit))
+	look_hat = str(cf.get_value("look", "hat", look_hat))
 
 
 func save() -> void:
@@ -42,6 +46,8 @@ func save() -> void:
 	cf.set_value("video", "fullscreen", fullscreen)
 	cf.set_value("video", "quality", quality)
 	cf.set_value("game", "tips", tips)
+	cf.set_value("look", "suit", look_suit)
+	cf.set_value("look", "hat", look_hat)
 	cf.save(PATH)
 
 

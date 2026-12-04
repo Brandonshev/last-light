@@ -86,12 +86,17 @@ static func oxygen_drain_mult() -> float:
 
 
 ## Extra items per hit (fractional, accumulated per player).
+## Unstable orbit (post-game): richer nodes (+100% yield) and a 50% faster tide.
+const UNSTABLE_YIELD := 1.0
+const UNSTABLE_TIDE := 1.5
+
+
 static func yield_bonus() -> float:
-	return 0.5 if has("sail") else 0.0
+	return (0.5 if has("sail") else 0.0) + (UNSTABLE_YIELD if Game.unstable else 0.0)
 
 
 static func tide_speed() -> float:
-	return 1.25 if has("sail") else 1.0
+	return (1.25 if has("sail") else 1.0) * (UNSTABLE_TIDE if Game.unstable else 1.0)
 
 
 static func tide_delay() -> float:

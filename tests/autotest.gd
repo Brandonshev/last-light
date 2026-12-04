@@ -30,6 +30,11 @@ extends Node
 ## --scenario=feel (step 7): host walks far away (client should get an edge arrow),
 ##   client drops a ping, host opens the Esc menu + settings, then the host pushes
 ##   the tide hard while both windows record frame times.
+##
+## --scenario=looks (step 8): host earns three achievements (banner on both),
+##   host wears Antenna + Moss, client wears Beanie (keeps Sky), client tries a
+##   locked hat; client opens the Wardrobe, host the Logbook; both report what
+##   they see on BOTH astronauts.
 
 var role := ""
 var target := ""
@@ -103,6 +108,8 @@ func _process(delta: float) -> void:
 			_drive_votes(s, delta)
 		elif scenario == "feel":
 			_drive_feel(s, delta)
+		elif scenario == "looks":
+			_drive_looks(s, delta)
 		else:
 			_drive(s, delta)
 	if _t > 200.0:
@@ -392,6 +399,38 @@ func _drive_feel(s: Node, delta: float) -> void:
 		_log.append("music=%s phase=%s" % [Audio._music_name, Expedition.Phase.keys()[s.expedition.phase]])
 		_log.append("frames=%d avg_fps=%.1f worst_frame=%.1f ms at t=%.1f worst_during_tide=%.1f ms" % [_frames, _frames / maxf(_frame_sum, 0.001), _worst * 1000.0, _worst_at, _worst_tide * 1000.0])
 		_log.append("nodes=%d draw_calls=%d" % [Performance.get_monitor(Performance.OBJECT_NODE_COUNT), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
+		_report(s)
+
+
+func _drive_looks(s: Node, delta: float) -> void:
+	_state_t += delta
+	Game.debug_input = Vector2.ZERO
+	var at := func(t: float) -> bool: return _state_t >= t and _state_t - delta < t
+	if at.call(2.0) and role == "host":
+		s.host_achievements({ "success": true, "items": 3, "time_left": 2.0, "min_o2": 0.9 })
+	if at.call(3.0):
+		_log.append("banner visible=%s achievements=%s" % [s.hud._achieve.visible, Game.achievements.keys()])
+	if at.call(4.0) and role == "host":
+		s._choose_look("hat", "antenna")
+		s._choose_look("suit", "moss")
+	if at.call(5.0) and role == "join":
+		s._choose_look("hat", "beanie")
+		s._choose_look("hat", "crown")      # locked: must be refused
+	if at.call(7.0):
+		if role == "join":
+			s.hud.station_panel.open("wardrobe")
+			s._panel_key = ""
+			s.hud.station_panel.refresh({})
+		else:
+			s.hud.logbook.toggle()
+	if at.call(8.0):
+		get_viewport().get_texture().get_image().save_png("user://autotest_%s_looks.png" % role)
+	if at.call(9.0) and not _done:
+		_done = true
+		for id in s.avatars:
+			var a: Avatar = s.avatars[id]
+			_log.append("I see %s: suit=%s hat=%s" % [Net.players.get(id, id), a.suit_id, a.hat_id])
+		_log.append("completion=%.1f%%" % Game.completion_percent())
 		_report(s)
 
 

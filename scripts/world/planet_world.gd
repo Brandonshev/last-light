@@ -889,6 +889,8 @@ func _build_ship(pad: Vector3) -> void:
 				_make_repair_marker(part, around[MARKER_CELLS[part]], pad)
 		if Game.ship_repaired():
 			_build_stations()
+		else:
+			_build_stations(["wardrobe"])   # dress up from the very start
 	# Sun shield counter painted on the ship.
 	_shield_tag = Label3D.new()
 	_shield_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -906,21 +908,24 @@ func set_shield_count(n: int) -> void:
 		_shield_tag.text = "SUN SHIELD %d/%d" % [n, Upgrades.SHIELD_SEGMENTS]
 
 
-const STATION_CELLS := { "workshop": 0, "risky": 2, "shield": 5 }
+const STATION_CELLS := { "workshop": 0, "risky": 2, "shield": 5, "wardrobe": 3 }
 const STATION_INFO := {
 	"workshop": { "title": "WORKSHOP", "color": Color(0.6, 1.0, 0.6) },
 	"risky": { "title": "RISKY TECH", "color": Color(1.0, 0.45, 0.3) },
 	"shield": { "title": "SHIELD CONSOLE", "color": Color(0.45, 0.9, 1.0) },
+	"wardrobe": { "title": "WARDROBE", "color": Color(1.0, 0.6, 0.85) },
 }
 
 
 ## Earth base: workshop, risky tech bench and the sun shield console.
-func _build_stations() -> void:
-	if not stations.is_empty() or def.id != "earth":
+func _build_stations(only := []) -> void:
+	if def.id != "earth":
 		return
 	var pad := cell_center(pad_cell)
 	var around := Hex.neighbors(pad_cell)
 	for id in STATION_CELLS:
+		if stations.has(id) or (not only.is_empty() and not only.has(id)):
+			continue
 		var c: Vector2i = around[STATION_CELLS[id]]
 		var info: Dictionary = STATION_INFO[id]
 		var root := Node3D.new()
@@ -937,6 +942,9 @@ func _build_stations() -> void:
 				Models.tint(model, Color(1.0, 0.55, 0.45))
 			"shield":
 				model = Models.spawn(SPACE + "machine_wireless.glb", 1.0)
+			"wardrobe":
+				model = Models.spawn(SURVIVAL + "tent-canvas.glb", 0.8)
+				Models.tint(model, Color(1.0, 0.7, 0.9))
 		model.rotation.y = atan2(-outward.x, -outward.z)
 		root.add_child(model)
 		var ring := MeshInstance3D.new()

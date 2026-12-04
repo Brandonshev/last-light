@@ -143,6 +143,8 @@ func _host_ice(delta: float, ids: Array) -> void:
 			var msg := [c.x, c.y]
 			Net.broadcast("ice_break", msg)
 			apply_break(msg)
+			Game.stat_add("ice_broken")
+			session.host_achievements({})
 			for id in ids:
 				if not session.expedition.is_dead(id) and world.cell_at(session.targets[id]) == c:
 					session.expedition._caught(id, "ice")

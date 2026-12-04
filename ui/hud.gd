@@ -59,6 +59,11 @@ var _coach_t := 0.0
 var _pointers: PointerLayer
 var pause_panel: PanelContainer
 var settings_panel: SettingsPanel
+var logbook: Logbook
+var _achieve: PanelContainer
+var _achieve_label: Label
+var _achieve_queue: Array = []
+var _achieve_t := 0.0
 
 
 ## Draws an arrow at the screen edge for each crewmate or ping that is off screen.
@@ -174,6 +179,9 @@ func _build_pause() -> void:
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(note)
 	for spec in [["Resume (Esc)", func(): pause_panel.visible = false],
+			["Logbook (L)", func():
+				pause_panel.visible = false
+				logbook.toggle()],
 			["Settings", func():
 				pause_panel.visible = false
 				settings_panel.open()],
@@ -185,18 +193,61 @@ func _build_pause() -> void:
 		vb.add_child(b)
 	settings_panel = SettingsPanel.new()
 	add_child(settings_panel)
+	logbook = Logbook.new()
+	add_child(logbook)
+	# Achievement banner: drops in under the oxygen bar.
+	_achieve = PanelContainer.new()
+	_achieve.add_theme_stylebox_override("panel", UiTheme.box(Color(0.12, 0.08, 0.02, 0.95), UiTheme.GOLD, 12, 10))
+	_achieve.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 250)
+	_achieve.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_achieve.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_achieve.visible = false
+	add_child(_achieve)
+	_achieve_label = _label("", 18, Color(1, 0.92, 0.6))
+	_achieve_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_achieve.add_child(_achieve_label)
 
 
 func toggle_pause() -> void:
 	if settings_panel.visible:
 		settings_panel.visible = false
 		return
+	if logbook.visible:
+		logbook.visible = false
+		return
 	pause_panel.visible = not pause_panel.visible
 	Audio.play("open" if pause_panel.visible else "close", -6.0)
 
 
 func menu_open() -> bool:
-	return pause_panel.visible or settings_panel.visible
+	return pause_panel.visible or settings_panel.visible or logbook.visible
+
+
+## "ACHIEVEMENT UNLOCKED" banner; several in a row are shown one after another.
+func achievement(id: String) -> void:
+	_achieve_queue.append(id)
+	if _achieve_t <= 0.0:
+		_next_achievement()
+
+
+func _next_achievement() -> void:
+	if _achieve_queue.is_empty():
+		_achieve.visible = false
+		return
+	var id: String = _achieve_queue.pop_front()
+	var a: Dictionary = Cosmetics.ACHIEVEMENTS.get(id, { "name": id, "desc": "" })
+	var rewards := Cosmetics.rewards(id)
+	_achieve_label.text = "ACHIEVEMENT UNLOCKED:  %s\n%s%s" % [a.name, a.desc,
+		("\nNew at the Wardrobe: " + ", ".join(rewards)) if not rewards.is_empty() else ""]
+	_achieve.visible = true
+	_achieve.pivot_offset = _achieve.size * 0.5
+	_achieve.scale = Vector2(0.6, 0.6)
+	_achieve.modulate.a = 1.0
+	_achieve.create_tween().tween_property(_achieve, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_achieve_t = 4.5
+	Audio.play("achieve", -2.0)
+	if logbook.visible:
+		logbook.refresh()
 
 
 ## A first-time tip in a gold bubble under the phase banner.
@@ -421,7 +472,13 @@ func _process(delta: float) -> void:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
 	_danger.color.a = _danger_level * (0.10 + 0.08 * sin(_t * 6.0))
-	_coach.modulate.a = 0.0 if menu_open() else _coach.modulate.a
+	_coach.modulate.a = 0.0 if (menu_open() or station_panel.visible or star_map.visible) else maxf(_coach.modulate.a, minf(1.0, _coach_t / 0.4))
+	if _achieve_t > 0.0:
+		_achieve_t -= delta
+		if _achieve_t <= 0.5:
+			_achieve.modulate.a = maxf(0.0, _achieve_t / 0.5)
+		if _achieve_t <= 0.0:
+			_next_achievement()
 	if _coach_t > 0.0:
 		_coach_t -= delta
 		_coach.position.y = 172.0 + sin(_t * 3.0) * 3.0
@@ -484,13 +541,17 @@ func set_pack(items: Array, capacity: int) -> void:
 
 
 ## Active risky tech as icons under the oxygen bar (same on both screens).
-func set_risky(active: Dictionary) -> void:
-	var key := str(active.keys())
+func set_risky(active: Dictionary, unstable := false) -> void:
+	var key := str(active.keys()) + str(unstable)
 	if key == _risky_key:
 		return
 	_risky_key = key
 	for c in _risky_row.get_children():
 		c.queue_free()
+	if unstable:
+		var u := _label("UNSTABLE ORBIT", 13, Color(0.75, 0.6, 1.0))
+		u.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		_risky_row.add_child(u)
 	if active.is_empty():
 		return
 	var tag := _label("RISKY TECH", 12, Color(1, 0.55, 0.4))
@@ -568,7 +629,7 @@ func set_launch(text: String, progress: float) -> void:
 
 
 func set_room(code: String, crew: int) -> void:
-	_room.text = "Room %s  ·  Crew %d\nWASD move · E launch / use · Q ping · M star map · Esc menu" % [code if code != "" else "LAN", crew]
+	_room.text = "Room %s  ·  Crew %d\nWASD move · E launch / use · Q ping · L logbook · M star map · Esc menu" % [code if code != "" else "LAN", crew]
 
 
 func update_hint(text: String) -> void:
@@ -595,6 +656,11 @@ func show_results(r: Dictionary, is_host: bool) -> void:
 	_results_body.add_child(sub)
 	_results_body.add_child(_result_line("Banked", r.get("collected", {}), Color(0.6, 1.0, 0.6)))
 	_results_body.add_child(_result_line("Lost", r.get("lost", {}), Color(1.0, 0.55, 0.45)))
+	if r.get("unstable", false):
+		var best := _label("UNSTABLE ORBIT haul: %d   ·   best on this world: %d%s" % [int(r.get("haul", 0)), int(r.get("best", 0)),
+			"   NEW RECORD!" if r.get("new_best", false) else ""], 16, Color(0.8, 0.7, 1.0))
+		best.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_results_body.add_child(best)
 	var note := _label("Banked materials are always safe." if success else "Everything you were carrying sank. Your bank is safe.", 15, Color(1, 1, 0.85))
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_results_body.add_child(note)

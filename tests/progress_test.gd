@@ -16,6 +16,7 @@ func _initialize() -> void:
 	U = load("res://scripts/world/upgrades.gd")
 	await _test_effects()
 	await _test_station_flow()
+	await _test_cosmetics()
 	print("RESULT: %s (%d failures)" % ["ALL PASS" if _fails == 0 else "FAILED", _fails])
 	quit(0 if _fails == 0 else 1)
 
@@ -54,7 +55,7 @@ func _test_station_flow() -> void:
 	await process_frame
 	s._arrive_t = 0.0
 	var me: int = net.my_id
-	_check(s.world.stations.size() == 3, "earth base has 3 stations")
+	_check(s.world.stations.size() == 4, "earth base has 4 stations (incl. wardrobe)")
 	# Tide pumps delay the tide by 20 s.
 	game.risky = { "pumps": true }
 	s.expedition._start()
@@ -108,5 +109,80 @@ func _test_station_flow() -> void:
 	_check(game.shield == 12 and game.completed and game.upgrades.get("backpack", 0) == 1, "loaded shield, ending and upgrades")
 	_check(game.bank.hash() == before.bank.hash() and game.unlocked == before.unlocked, "loaded bank and planets")
 	_check(game.save_summary().contains("COMPLETE"), "menu summary: %s" % game.save_summary())
+	s.queue_free()
+	await process_frame
+
+
+func _test_cosmetics() -> void:
+	var Cos = load("res://scripts/world/cosmetics.gd")
+	var settings: Node = root.get_node("Settings")
+	game.reset_progress()
+	game.session_started = true
+	settings.look_hat = "none"
+	settings.look_suit = ""
+	var s = load("res://scenes/planet.tscn").instantiate()
+	root.add_child(s)
+	await process_frame
+	var me: int = net.my_id
+	var av = s.avatars[me]
+	_check(s.world.stations.has("wardrobe") and not s.world.stations.has("workshop"), "wardrobe is open before the ship is repaired")
+	_check(game.visited == ["earth"], "landing marks Earth visited")
+	_check(game.looks.get(me, {}).get("suit", "") == "ember" and av.hat_id == "none", "default look: Ember suit, no hat")
+	s._choose_look("hat", "antenna")
+	_check(av.hat_id == "none" and settings.look_hat == "none", "locked hat can't be worn")
+	# An expedition that just made it: first haul, close call and deep breath at once.
+	s.host_achievements({ "success": true, "items": 4, "time_left": 3.2, "min_o2": 0.7, "unstable": false })
+	_check(game.achievements.has("first_haul") and game.achievements.has("close_call") and game.achievements.has("deep_breath"), "expedition achievements awarded")
+	_check(s.hud._achieve.visible, "achievement banner shows")
+	s.host_achievements({ "success": true, "items": 2, "time_left": 30.0, "min_o2": 0.2 })
+	_check(game.achievements.size() == 3, "no double awards")
+	s._choose_look("hat", "antenna")
+	s._choose_look("suit", "moss")
+	_check(av.hat_id == "antenna" and av.suit_id == "moss", "wear the unlocked Antenna hat and Moss suit")
+	_check(settings.look_hat == "antenna" and settings.look_suit == "moss", "look saved in settings")
+	_check(game.looks[me].hat == "antenna", "host recorded the look for everyone")
+	# Stat and state based achievements.
+	game.stats["ice_broken"] = 20
+	game.stats["banked_gold"] = 500
+	game.risky = { "drills": true, "cargo": true, "sail": true, "pumps": true }
+	game.upgrades = { "backpack": 3 }
+	game.visited = ["earth", "cinder", "glacis", "mire"]
+	game.ship_parts = { "engine": true, "hull": true, "antenna": true }
+	s.host_achievements({})
+	for id in ["icebreaker", "gold_rush", "mad_scientist", "maxed", "explorer", "repair_crew"]:
+		_check(game.achievements.has(id), "earned " + id)
+	game.risky = {}
+	s.world._build_stations()
+	# Unstable orbit only after the shield.
+	s._host_buy(me, "unstable", "toggle")
+	_check(not game.unstable, "unstable orbit locked before the shield is complete")
+	game.bank = { "wood": 99, "stone": 99, "scrap": 99, "gold": 99, "iron": 99, "crystal": 99 }
+	for i in 12:
+		game.bank = { "wood": 99, "stone": 99, "scrap": 99, "gold": 99, "iron": 99, "crystal": 99 }
+		s._host_buy(me, "shield", "segment")
+	_check(game.completed and game.achievements.has("sunkeeper"), "shield complete earns Sunkeeper")
+	s._host_buy(me, "unstable", "toggle")
+	_check(game.unstable, "unstable orbit engaged")
+	var U = load("res://scripts/world/upgrades.gd")
+	_check(is_equal_approx(U.tide_speed(), 1.5) and is_equal_approx(U.yield_bonus(), 1.0), "unstable: tide x1.5, yield +100%")
+	# An unstable run: best haul recorded, Orbit breaker earned.
+	s.expedition._start()
+	game.packs[me] = ["wood", "wood", "stone", "scrap", "wood"]
+	s.expedition._finish(true, [me])
+	_check(int(game.best_haul.get("earth", 0)) == 5 and s.expedition.results.get("new_best", false), "best haul 5 recorded on Earth")
+	_check(game.achievements.has("unstable_run"), "Orbit breaker earned")
+	_check(game.achievements.size() == Cos.ACHIEVEMENTS.size(), "all %d achievements earned" % Cos.ACHIEVEMENTS.size())
+	var c: Vector2i = Cos.unlock_counts()
+	_check(c.x == c.y and c.y == 14, "all 14 cosmetics unlocked (%d/%d)" % [c.x, c.y])
+	var pct: float = game.completion_percent()
+	_check(absf(pct - 84.0) < 0.01, "completion 84%% with 3/15 upgrade levels (got %.1f)" % pct)
+	s.hud.logbook.toggle()
+	await process_frame
+	_check(s.hud.logbook.visible and s.hud.menu_open(), "logbook opens")
+	# Save round trip keeps achievements, hauls and the orbit.
+	game.save_game()
+	game.reset_progress()
+	game.load_game()
+	_check(game.achievements.size() == Cos.ACHIEVEMENTS.size() and int(game.best_haul.get("earth", 0)) == 5 and game.unstable, "save keeps achievements, hauls, unstable orbit")
 	s.queue_free()
 	await process_frame

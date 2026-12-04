@@ -6,6 +6,7 @@ extends PanelContainer
 signal buy(kind: String, id: String)            ## kind: "upgrade" | "shield"
 signal vote_start(id: String, action: String)   ## action: "install" | "remove"
 signal closed
+signal look(kind: String, id: String)            ## wardrobe: "suit" | "hat"
 
 const FONT := "res://assets/kenney/fonts/Kenney Future.ttf"
 const GREEN := Color(0.55, 1.0, 0.55)
@@ -72,6 +73,7 @@ func refresh(vote: Dictionary) -> void:
 		"workshop": _workshop()
 		"risky": _risky(vote)
 		"shield": _shield()
+		"wardrobe": _wardrobe()
 
 
 func _workshop() -> void:
@@ -147,6 +149,7 @@ func _shield() -> void:
 		var done := _label("The shield is complete. The sun is calm.", 18, GREEN)
 		done.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_body.add_child(done)
+		_unstable()
 		return
 	var cost := Upgrades.shield_cost()
 	var row := _row()
@@ -161,6 +164,74 @@ func _shield() -> void:
 	_body.add_child(row)
 	if n + 1 < Upgrades.SHIELD_SEGMENTS:
 		_body.add_child(_label("Next after that: " + _cost(Upgrades.SHIELD[n + 1]), 13, Color(1, 1, 1, 0.55)))
+
+
+## Post-game: chase hauls in faster, richer "Unstable orbit" expeditions.
+func _unstable() -> void:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	_body.add_child(box)
+	var head := _label("UNSTABLE ORBIT  -  %s" % ("ENGAGED" if Game.unstable else "off"), 20, Color(0.75, 0.6, 1.0))
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(head)
+	box.add_child(_label("+ Nodes yield double   - Tides rise 50% faster   Best hauls go in the Logbook", 14, Color(0.85, 0.85, 1.0)))
+	var b := _button("Return to a stable orbit" if Game.unstable else "Engage unstable orbit")
+	b.custom_minimum_size = Vector2(260, 42)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.pressed.connect(func(): buy.emit("unstable", "toggle"))
+	box.add_child(b)
+
+
+## Wardrobe: pick a suit colour and a hat. Locked items show what earns them.
+func _wardrobe() -> void:
+	var mine: Dictionary = Game.looks.get(Net.my_id, {})
+	_body.add_child(_label("Your look is saved on this computer and shown to your crewmate. Earn more through achievements (L: Logbook).", 14, Color(0.85, 0.9, 1.0)))
+	_body.add_child(_label("SUIT", 16, UiTheme.GOLD))
+	var suits := HBoxContainer.new()
+	suits.add_theme_constant_override("separation", 8)
+	_body.add_child(suits)
+	for id in Cosmetics.SUITS:
+		var info: Dictionary = Cosmetics.SUITS[id]
+		var open := Cosmetics.is_unlocked("suit", id)
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(104, 64)
+		b.text = info.name if open else "Locked"
+		b.add_theme_font_size_override("font_size", 13)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(info.color, 0.9 if open else 0.2)
+		sb.set_corner_radius_all(8)
+		sb.border_color = Color.WHITE if mine.get("suit", "") == id else Color(0, 0, 0, 0.4)
+		sb.set_border_width_all(4 if mine.get("suit", "") == id else 2)
+		for st in ["normal", "hover", "pressed", "disabled"]:
+			b.add_theme_stylebox_override(st, sb)
+		b.add_theme_color_override("font_color", Color(0.08, 0.06, 0.1))
+		b.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.55))
+		b.disabled = not open
+		b.tooltip_text = info.name if open else "Unlock: %s - %s" % [Cosmetics.ACHIEVEMENTS[info.unlock].name, Cosmetics.ACHIEVEMENTS[info.unlock].desc]
+		b.pressed.connect(func(): look.emit("suit", id))
+		suits.add_child(b)
+	_body.add_child(_label("HAT", 16, UiTheme.GOLD))
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	_body.add_child(grid)
+	for id in Cosmetics.HATS:
+		var info: Dictionary = Cosmetics.HATS[id]
+		var open := Cosmetics.is_unlocked("hat", id)
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(160, 52)
+		b.add_theme_font_size_override("font_size", 14)
+		if open:
+			b.text = ("> " if mine.get("hat", "none") == id else "") + info.name
+		else:
+			b.text = "Locked: %s" % Cosmetics.ACHIEVEMENTS[info.unlock].name
+		b.disabled = not open
+		b.tooltip_text = info.name if open else "%s  -  unlock: %s" % [info.name, Cosmetics.ACHIEVEMENTS[info.unlock].desc]
+		b.pressed.connect(func(): look.emit("hat", id))
+		grid.add_child(b)
+	var c := Cosmetics.unlock_counts()
+	_body.add_child(_label("%d of %d cosmetics earned. Hover a locked item to see how to earn it." % [c.x, c.y], 13, Color(1, 1, 1, 0.6)))
 
 
 # ------------------------------------------------------------------ helpers

@@ -33,6 +33,8 @@ const SFX := {
 	"tip": ["res://assets/kenney/sounds-interface/Audio/bong_001.ogg", 0, 0],
 	"shield": ["res://assets/kenney/sounds-impact/Audio/impactBell_heavy_00%d.ogg", 0, 4],
 	"engine": ["res://assets/kenney/sounds-scifi/Audio/spaceEngineLarge_00%d.ogg", 0, 4],
+	"achieve": ["res://assets/kenney/sounds-interface/Audio/confirmation_004.ogg", 0, 0],
+	"wear": ["res://assets/kenney/sounds-interface/Audio/switch_00%d.ogg", 1, 4],
 }
 const MUSIC := {
 	"calm": "res://assets/audio/ambient_calm.wav",

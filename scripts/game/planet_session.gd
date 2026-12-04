@@ -105,6 +105,7 @@ func _ready() -> void:
 	hud.station_panel.vote_start.connect(_request_vote)
 	hud.station_panel.closed.connect(func(): hud.station_panel.visible = false)
 	hud.vote_panel.cast.connect(_cast_vote)
+	hud.station_panel.look.connect(_choose_look)
 
 	Net.message.connect(_on_message)
 	Net.peer_joined.connect(_on_peer_joined)
@@ -130,6 +131,13 @@ func _ready() -> void:
 		_camera.position = me.position + CAM_OFFSET
 		_camera.look_at(me.position)
 	Fx.prewarm(world, world.ship.position + Vector3(0, 1.0, 0))
+	_send_look()
+	if Net.is_host and not Game.visited.has(planet_id):
+		Game.visited.append(planet_id)
+		# Give guests time to load the scene before celebrating.
+		get_tree().create_timer(3.0).timeout.connect(func():
+			if is_inside_tree():
+				host_achievements({}))
 	if Game.arriving:
 		Game.arriving = false
 		_arrive()
@@ -183,6 +191,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				hud.toggle_pause()
 		KEY_Q:
 			_drop_ping()
+		KEY_L:
+			hud.pause_panel.visible = false
+			hud.logbook.toggle()
 		KEY_M, KEY_TAB:
 			if hud.star_map.visible:
 				_close_map()
@@ -409,9 +420,9 @@ func _host_harvest(delta: float) -> void:
 		expedition.harvesting[id] = SWING_TIME + 0.2
 		n.hp -= 1
 		pack.append(n.resource)
-		# Solar sails: every other hit yields a bonus item.
-		_yield_acc[id] = _yield_acc.get(id, 0.0) + Upgrades.yield_bonus()
-		if _yield_acc[id] >= 1.0 and pack.size() < Game.pack_capacity:
+		# Solar sails / Unstable orbit: bonus items on top of each hit.
+		_yield_acc[id] = minf(_yield_acc.get(id, 0.0) + Upgrades.yield_bonus(), 3.0)
+		while _yield_acc[id] >= 1.0 and pack.size() < Game.pack_capacity:
 			_yield_acc[id] -= 1.0
 			pack.append(n.resource)
 		Game.packs[id] = pack
@@ -497,6 +508,7 @@ func _do_repair(part: String, pay: bool) -> void:
 		Game.spend(Planets.SHIP_PARTS[part].cost)
 	var msg := [part, Game.bank]
 	Net.broadcast("repaired", msg)
+	host_achievements.call_deferred({})
 	_apply_repaired(msg)
 	Game.save_game()
 
@@ -729,7 +741,8 @@ func _update_station_panel() -> void:
 	if _near_station() != sp.station or expedition.is_running():
 		sp.visible = false
 		return
-	var key := str([Game.bank, Game.upgrades, Game.risky, Game.shield, _vote.is_empty()])
+	var key := str([Game.bank, Game.upgrades, Game.risky, Game.shield, _vote.is_empty(), Game.looks.get(Net.my_id, {}),
+		Game.achievements.size(), Game.unstable])
 	if key != _panel_key:
 		_panel_key = key
 		sp.refresh(_vote)
@@ -785,6 +798,11 @@ func _host_buy(from: int, kind: String, id: String) -> void:
 			Game.spend(cost)
 			Game.shield += 1
 			note = "Sun shield segment %d/%d built!" % [Game.shield, Upgrades.SHIELD_SEGMENTS]
+		"unstable":
+			if not Game.completed:
+				return
+			Game.unstable = not Game.unstable
+			note = ("UNSTABLE ORBIT engaged by %s: richer nodes, faster tides" % who) if Game.unstable else "Back to a stable orbit"
 		_:
 			return
 	_broadcast_progress(note, { "kind": kind, "id": id })
@@ -797,6 +815,7 @@ func _broadcast_progress(note: String, fx: Dictionary) -> void:
 	var data := { "p": Game.progress_state(), "note": note, "fx": fx }
 	Net.broadcast("progress", data)
 	_apply_progress(data)
+	host_achievements({})
 
 
 func _apply_progress(d: Dictionary) -> void:
@@ -911,6 +930,7 @@ func _host_victory() -> void:
 	Game.save_game()
 	Net.broadcast("victory", data)
 	_apply_victory(data)
+	host_achievements({})
 
 
 func _apply_victory(d: Dictionary) -> void:
@@ -994,7 +1014,7 @@ func _send_snapshot(to_id: int) -> void:
 	Net.send_to(to_id, "snapshot", { "nodes": nodes, "built": built, "bank": Game.bank, "packs": packs,
 		"canisters": cans, "results": expedition.results, "planet": planet_id, "unlocked": Game.unlocked,
 		"parts": Game.ship_parts, "built_all": Game.built_tiles, "proposal": _proposal,
-		"progress": Game.progress_state(), "vote": _vote })
+		"progress": Game.progress_state(), "vote": _vote, "looks": _looks_msg() })
 
 
 func _on_next_pressed() -> void:
@@ -1032,6 +1052,9 @@ func _on_message(from_id: int, kind: String, data: Variant) -> void:
 			"ping":
 				if data is Array and data.size() >= 2:
 					_host_ping(from_id, Vector3(float(data[0]), 0, float(data[1])))
+			"look":
+				if data is Dictionary:
+					_host_look(from_id, data)
 		return
 	match kind:
 		"state": _apply_state(data)
@@ -1056,6 +1079,8 @@ func _on_message(from_id: int, kind: String, data: Variant) -> void:
 		"vote_end": _apply_vote_end(data)
 		"victory": _apply_victory(data)
 		"ping": _apply_ping(data)
+		"looks": _apply_looks(data)
+		"achieve": _apply_achieve(data)
 		_: hazards.on_message(kind, data)
 
 
@@ -1083,6 +1108,8 @@ func _apply_snapshot(data: Dictionary) -> void:
 	_got_snapshot = true
 	if data.has("progress"):
 		Game.apply_progress(data.progress)
+	if data.has("looks"):
+		_apply_looks(data.looks)
 		_sun.set_segments(Game.shield, false)
 		world.set_shield_count(Game.shield)
 	Game.unlocked = data.get("unlocked", Game.unlocked)
@@ -1288,6 +1315,7 @@ func _on_peer_left(id: int, player_name: String) -> void:
 		avatars.erase(id)
 	targets.erase(id)
 	_inputs.erase(id)
+	Game.looks.erase(id)
 	expedition.health.erase(id)
 	expedition.dead.erase(id)
 	expedition.holding.erase(id)
@@ -1319,6 +1347,9 @@ func _ensure_avatar(id: int) -> void:
 	world.add_child(a)
 	a.setup(id, Net.players.get(id, "Player"), index, id == Net.my_id)
 	a.stepped.connect(_on_step.bind(id))
+	var lk: Dictionary = Game.looks.get(id, {})
+	if not lk.is_empty():
+		a.set_look(str(lk.get("suit", "")), str(lk.get("hat", "none")))
 	a.position = _spawn_point(id)
 	avatars[id] = a
 	if Net.is_host:
@@ -1333,7 +1364,7 @@ func _refresh_hud() -> void:
 	hud.set_pack(Game.packs.get(Net.my_id, []), Game.pack_capacity)
 	hud.set_room(Net.room_code, Net.players.size())
 	hud.set_repair(Game.ship_parts, planet_id == "earth" and not Game.ship_repaired())
-	hud.set_risky(Game.risky)
+	hud.set_risky(Game.risky, Game.unstable)
 
 
 func _update_ghosts() -> void:
@@ -1495,7 +1526,7 @@ func _apply_ping(msg: Array) -> void:
 	var pos := Vector3(float(msg[1]), 0, float(msg[2]))
 	pos.y = world.surface_y(pos)
 	var a: Avatar = avatars.get(id)
-	var col: Color = Avatar.SUITS[a.color_index % Avatar.SUITS.size()] if a else Color.WHITE
+	var col: Color = a.suit_color() if a else Color.WHITE
 	var who: String = Net.players.get(id, "Crew")
 	var node := Fx.ping_marker(world, pos, col, "Come here!" if id == Net.my_id else who + ": come here!")
 	_pings = _pings.filter(func(p): return int(p.id) != id)
@@ -1514,7 +1545,7 @@ func _update_pointers() -> void:
 		if id == Net.my_id or not avatars[id].visible:
 			continue
 		var a: Avatar = avatars[id]
-		targets_list.append([a.position + Vector3(0, 1.0, 0), Avatar.SUITS[a.color_index % Avatar.SUITS.size()], Net.players.get(id, "Crew")])
+		targets_list.append([a.position + Vector3(0, 1.0, 0), a.suit_color(), Net.players.get(id, "Crew")])
 	_pings = _pings.filter(func(p): return _scene_t < float(p.until))
 	for p in _pings:
 		targets_list.append([p.pos, p.color, "Ping (%s)" % p.who])
@@ -1561,6 +1592,8 @@ func _update_tips() -> void:
 	elif not _vote.is_empty() or (not _proposal.is_empty() and hud.star_map.visible):
 		if Settings.take_tip("confirm"):
 			tip = "Big decisions need BOTH of you: press Y to agree or N to refuse."
+	elif _near_station() == "wardrobe" and not running and Settings.take_tip("wardrobe"):
+		tip = "Wardrobe: press E to choose a suit and hat. Achievements unlock more - press L for the Logbook."
 	elif running and Settings.take_tip("oxygen"):
 		tip = "The OXYGEN bar (top) is SHARED: it drains for both of you. Blue canisters refill it."
 	elif pack.size() > 0 and Settings.take_tip("deposit"):
@@ -1577,3 +1610,87 @@ func _update_tips() -> void:
 		tip = "Press Q to drop a 'come here' marker for your crewmate."
 	if tip != "":
 		hud.coach(tip)
+
+
+# ============================================================== looks & achievements
+
+## My saved look, falling back to the free default for my player slot.
+func _my_look() -> Dictionary:
+	var a: Avatar = avatars.get(Net.my_id)
+	var suit := Settings.look_suit
+	if suit == "" or not Cosmetics.SUITS.has(suit):
+		suit = a.suit_id if a else "ember"
+	return { "suit": suit, "hat": Settings.look_hat }
+
+
+func _send_look() -> void:
+	if Net.is_host:
+		_host_look(Net.my_id, _my_look())
+	else:
+		Net.send_to_host("look", _my_look())
+
+
+func _choose_look(kind: String, id: String) -> void:
+	if not Cosmetics.is_unlocked(kind, id):
+		Audio.play("error")
+		return
+	if kind == "suit":
+		Settings.look_suit = id
+	else:
+		Settings.look_hat = id
+	Settings.save()
+	Audio.play("wear", -4.0)
+	_send_look()
+
+
+## Host: accept a look if this crew has unlocked it (else that slot's default).
+func _host_look(from_id: int, look: Dictionary) -> void:
+	var suit := str(look.get("suit", ""))
+	var hat := str(look.get("hat", "none"))
+	if not Cosmetics.is_unlocked("suit", suit):
+		var a: Avatar = avatars.get(from_id)
+		suit = a.suit_id if a and Cosmetics.is_unlocked("suit", a.suit_id) else Cosmetics.DEFAULT_SUITS[0]
+	if not Cosmetics.is_unlocked("hat", hat):
+		hat = "none"
+	Game.looks[from_id] = { "suit": suit, "hat": hat }
+	var msg := _looks_msg()
+	Net.broadcast("looks", msg)
+	_apply_looks(msg)
+
+
+func _looks_msg() -> Dictionary:
+	var out := {}
+	for id in Game.looks:
+		out[str(id)] = Game.looks[id]
+	return out
+
+
+func _apply_looks(d: Dictionary) -> void:
+	for k in d:
+		var id := int(k)
+		var lk: Dictionary = d[k]
+		Game.looks[id] = { "suit": str(lk.get("suit", "")), "hat": str(lk.get("hat", "none")) }
+		var a: Avatar = avatars.get(id)
+		if a:
+			a.set_look(Game.looks[id].suit, Game.looks[id].hat)
+
+
+## Host: award anything newly earned and tell both screens.
+func host_achievements(ctx: Dictionary) -> void:
+	if not Net.is_host:
+		return
+	var earned := Game.check_achievements(ctx)
+	if earned.is_empty():
+		return
+	var msg := { "ids": earned, "all": Game.achievements.keys() }
+	Net.broadcast("achieve", msg)
+	_apply_achieve(msg)
+	Game.save_game()
+
+
+func _apply_achieve(d: Dictionary) -> void:
+	for id in d.get("all", []):
+		Game.achievements[str(id)] = true
+	for id in d.get("ids", []):
+		hud.achievement(str(id))
+	_panel_key = ""

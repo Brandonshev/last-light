@@ -2,7 +2,7 @@ extends Node
 ## Global game state. Single source of truth for the build version.
 ## The host's copy of bank/packs is authoritative; clients mirror it.
 
-const VERSION := "v0.7.0"
+const VERSION := "v0.8.0"
 const MENU_SCENE := "res://ui/main_menu.tscn"
 const PLANET_SCENE := "res://scenes/planet.tscn"
 
@@ -35,6 +35,12 @@ var stats := {}
 var play_time := 0.0             ## seconds played on this save (host clock)
 var completed := false
 var completion_time := 0.0
+var achievements := {}           ## achievement id -> true (crew-wide, saved)
+var visited: Array = []          ## planet ids the crew has landed on
+var unstable := false            ## post-game "Unstable orbit" expeditions
+var best_haul := {}              ## planet id -> most items launched in one Unstable run
+## Each player's look: id -> {suit, hat}. Runtime only; every player saves their own.
+var looks := {}
 
 const SAVE_PATH := "user://last_light_save.json"
 
@@ -77,6 +83,10 @@ func reset_progress() -> void:
 	play_time = 0.0
 	completed = false
 	completion_time = 0.0
+	achievements = {}
+	visited = []
+	unstable = false
+	best_haul = {}
 
 
 func _process(delta: float) -> void:
@@ -93,7 +103,8 @@ func progress_state() -> Dictionary:
 	return { "bank": bank, "planet": planet, "unlocked": unlocked, "ship_parts": ship_parts,
 		"built_tiles": built_tiles, "upgrades": upgrades, "risky": risky, "shield": shield,
 		"stats": stats, "play_time": snappedf(play_time, 0.1), "completed": completed,
-		"completion_time": completion_time }
+		"completion_time": completion_time, "achievements": achievements, "visited": visited,
+		"unstable": unstable, "best_haul": best_haul }
 
 
 ## Apply state from the host or a save file (JSON turns ints into floats).
@@ -128,6 +139,16 @@ func apply_progress(d: Dictionary, include_planet := false) -> void:
 	play_time = float(d.get("play_time", play_time))
 	completed = bool(d.get("completed", false))
 	completion_time = float(d.get("completion_time", 0.0))
+	achievements = {}
+	for k in d.get("achievements", {}):
+		achievements[str(k)] = true
+	visited = []
+	for v in d.get("visited", []):
+		visited.append(str(v))
+	unstable = bool(d.get("unstable", false)) and completed
+	best_haul = {}
+	for k in d.get("best_haul", {}):
+		best_haul[str(k)] = int(d.best_haul[k])
 
 
 # ------------------------------------------------------------------ saving (host only)
@@ -221,3 +242,52 @@ func return_to_menu(message := "") -> void:
 func start_session() -> void:
 	session_started = true
 	get_tree().change_scene_to_file(PLANET_SCENE)
+
+
+# ------------------------------------------------------------------ achievements
+
+## Host: which achievements are newly earned? ctx carries one-off expedition facts
+## (success, time_left, min_o2, unstable). Marks them earned and returns their ids.
+func check_achievements(ctx := {}) -> Array:
+	var earned := []
+	var test := {
+		"first_haul": bool(ctx.get("success", false)) and int(ctx.get("items", 0)) > 0,
+		"repair_crew": ship_repaired(),
+		"close_call": bool(ctx.get("success", false)) and float(ctx.get("time_left", 99.0)) < 5.0,
+		"deep_breath": bool(ctx.get("success", false)) and float(ctx.get("min_o2", 0.0)) >= 0.5,
+		"explorer": visited.size() >= Planets.ORDER.size(),
+		"icebreaker": int(stats.get("ice_broken", 0)) >= 20,
+		"gold_rush": int(stats.get("banked_gold", 0)) >= 500,
+		"mad_scientist": risky.size() >= Upgrades.RISKY.size(),
+		"maxed": upgrades.values().any(func(l): return int(l) >= Upgrades.MAX_LEVEL),
+		"sunkeeper": completed,
+		"unstable_run": bool(ctx.get("success", false)) and bool(ctx.get("unstable", false)),
+	}
+	for id in Cosmetics.ACHIEVEMENTS:
+		if test.get(id, false) and not achievements.has(id):
+			achievements[id] = true
+			earned.append(id)
+	return earned
+
+
+## 0..100 across shield, upgrades, planets, achievements and cosmetics.
+func completion_breakdown() -> Array:
+	var up := 0
+	for id in Upgrades.NORMAL:
+		up += mini(Upgrades.level(id), Upgrades.MAX_LEVEL)
+	var cos := Cosmetics.unlock_counts()
+	return [
+		["Sun shield segments", shield, Upgrades.SHIELD_SEGMENTS],
+		["Upgrade levels", up, Upgrades.NORMAL.size() * Upgrades.MAX_LEVEL],
+		["Worlds visited", visited.size(), Planets.ORDER.size()],
+		["Achievements", achievements.size(), Cosmetics.ACHIEVEMENTS.size()],
+		["Cosmetics unlocked", cos.x, cos.y],
+	]
+
+
+func completion_percent() -> float:
+	var sum := 0.0
+	var rows := completion_breakdown()
+	for r in rows:
+		sum += clampf(float(r[1]) / float(r[2]), 0.0, 1.0)
+	return 100.0 * sum / rows.size()

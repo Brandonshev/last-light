@@ -2,7 +2,7 @@ extends Node
 ## Global game state. Single source of truth for the build version.
 ## The host's copy of bank/packs is authoritative; clients mirror it.
 
-const VERSION := "v0.9.0"
+const VERSION := "v1.0.0"
 const MENU_SCENE := "res://ui/main_menu.tscn"
 const PLANET_SCENE := "res://scenes/planet.tscn"
 
@@ -50,7 +50,7 @@ var _version_label: Label
 func _ready() -> void:
 	reset_progress()
 	for a in OS.get_cmdline_user_args():
-		if a.begins_with("--autotest="):
+		if a.begins_with("--autotest=") and OS.is_debug_build() and ResourceLoader.exists("res://tests/autotest.gd"):
 			add_child(load("res://tests/autotest.gd").new())
 	# Version label lives here so it is in a screen corner on every scene.
 	var layer := CanvasLayer.new()

@@ -1,0 +1,22 @@
+# Godot 4
+.godot/
+/android/
+*.translation
+
+# Exported builds (keep the folder, not the output)
+export/*
+!export/.gitkeep
+
+# Secrets / local config - never commit
+.env
+*.env
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+server/config.local.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.tmp

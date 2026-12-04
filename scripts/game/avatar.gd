@@ -6,7 +6,8 @@ extends Node3D
 const SPACE := "res://assets/kenney/space-kit/Models/GLTF format/"
 const SURVIVAL := "res://assets/kenney/survival-kit/Models/GLB format/"
 const SUITS := [Color(1.0, 0.6, 0.2), Color(0.25, 0.8, 1.0), Color(0.55, 1.0, 0.35), Color(1.0, 0.4, 0.8)]
-const TOOLS := { "wood": "tool-axe.glb", "stone": "tool-pickaxe.glb", "scrap": "tool-hammer.glb" }
+const TOOLS := { "wood": "tool-axe.glb", "stone": "tool-pickaxe.glb", "scrap": "tool-hammer.glb",
+	"gold": "tool-pickaxe-upgraded.glb", "iron": "tool-hammer-upgraded.glb", "crystal": "tool-pickaxe-upgraded.glb" }
 
 var player_id := 0
 var color_index := 0

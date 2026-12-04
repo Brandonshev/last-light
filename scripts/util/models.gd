@@ -52,3 +52,37 @@ static func fitted_height(path: String, target_height: float) -> float:
 	var box: AABB = _aabbs.get(path, AABB())
 	var extent := maxf(box.size.y, maxf(box.size.x, box.size.z) * 0.75)
 	return box.size.y * target_height / extent if extent > 0.001 else 0.0
+
+
+## Recolour every surface of a spawned model (keeps the texture detail).
+static func tint(node: Node, color: Color, emission := 0.0) -> void:
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh:
+		var mi := node as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			var src := mi.mesh.surface_get_material(i)
+			var m: StandardMaterial3D = src.duplicate() if src is StandardMaterial3D else StandardMaterial3D.new()
+			m.albedo_color = color
+			if emission > 0.0:
+				m.emission_enabled = true
+				m.emission = color
+				m.emission_energy_multiplier = emission
+			mi.set_surface_override_material(i, m)
+	for c in node.get_children():
+		tint(c, color, emission)
+
+
+## Same material on every surface (holograms, ghosts).
+static func override_all(node: Node, mat: Material) -> void:
+	if node is MeshInstance3D:
+		(node as MeshInstance3D).material_override = mat
+	for c in node.get_children():
+		override_all(c, mat)
+
+
+## A resource pickup model, tinted if the resource asks for it.
+static func spawn_resource(res: String, target_height := 0.35) -> Node3D:
+	var info: Dictionary = Planets.RESOURCES.get(res, Planets.RESOURCES.wood)
+	var m := spawn(info.model, target_height)
+	if info.has("tint"):
+		tint(m, info.tint, info.get("glow", 0.0))
+	return m

@@ -64,8 +64,8 @@ static func float_text(parent: Node3D, pos: Vector3, text: String, color := Colo
 
 
 ## A chunky resource pops out of `from`, hops, then homes in on `target`.
-static func fly_pickup(parent: Node3D, model_path: String, from: Vector3, target: Node3D, on_arrive: Callable = Callable()) -> void:
-	var item := Models.spawn(model_path, 0.35)
+static func fly_pickup(parent: Node3D, res: String, from: Vector3, target: Node3D, on_arrive: Callable = Callable()) -> void:
+	var item := Models.spawn_resource(res, 0.35)
 	item.position = from
 	parent.add_child(item)
 	var hop := from + Vector3(randf_range(-0.8, 0.8), 1.2, randf_range(-0.8, 0.8))
@@ -83,3 +83,22 @@ static func fly_pickup(parent: Node3D, model_path: String, from: Vector3, target
 		item.queue_free()
 		if on_arrive.is_valid():
 			on_arrive.call())
+
+
+static var _soft: Texture2D
+
+## Round, soft-edged sprite for particles (white; tint with vertex colour).
+static func soft_dot() -> Texture2D:
+	if _soft == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		var t := GradientTexture2D.new()
+		t.gradient = g
+		t.fill = GradientTexture2D.FILL_RADIAL
+		t.fill_from = Vector2(0.5, 0.5)
+		t.fill_to = Vector2(1.0, 0.5)
+		t.width = 64
+		t.height = 64
+		_soft = t
+	return _soft

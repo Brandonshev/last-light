@@ -2,7 +2,7 @@ extends Node
 ## Global game state. Single source of truth for the build version.
 ## The host's copy of bank/packs is authoritative; clients mirror it.
 
-const VERSION := "v0.4.0"
+const VERSION := "v0.5.0"
 const MENU_SCENE := "res://ui/main_menu.tscn"
 const PLANET_SCENE := "res://scenes/planet.tscn"
 
@@ -19,6 +19,13 @@ var bank := {}
 ## Each player's backpack: id -> Array of resource names. Lost if caught by the tide.
 var packs := {}
 var pack_capacity := 8
+## Campaign progress (shared; host authoritative, mirrored on clients).
+var planet := "earth"
+var unlocked: Array = ["earth"]
+var ship_parts := {}             ## part id -> true once repaired
+var built_tiles := {}            ## planet id -> [[x, y], ...] raised expansion tiles
+## True while the next planet scene should play the landing sequence.
+var arriving := false
 
 var _version_label: Label
 
@@ -45,9 +52,30 @@ func _ready() -> void:
 
 
 func reset_progress() -> void:
-	bank = { "wood": 0, "stone": 0, "scrap": 0 }
+	bank = { "wood": 0, "stone": 0, "scrap": 0, "gold": 0, "iron": 0, "crystal": 0 }
 	packs = {}
 	pack_capacity = 8
+	planet = "earth"
+	unlocked = ["earth"]
+	ship_parts = {}
+	built_tiles = {}
+	arriving = false
+
+
+func ship_repaired() -> bool:
+	for p in Planets.SHIP_PARTS:
+		if not ship_parts.get(p, false):
+			return false
+	return true
+
+
+func record_built(planet_id: String, c: Vector2i) -> void:
+	var list: Array = built_tiles.get(planet_id, [])
+	for e in list:
+		if int(e[0]) == c.x and int(e[1]) == c.y:
+			return
+	list.append([c.x, c.y])
+	built_tiles[planet_id] = list
 
 
 func can_afford(cost: Dictionary) -> bool:

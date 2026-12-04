@@ -14,6 +14,12 @@ extends Node
 ##   debug path until the pad floods -> carried items lost, bank untouched.
 ## Both windows then write user://autotest_<role>.txt (+ .png) describing what
 ## THEIR screen shows, so the two can be compared.
+##
+## --scenario=travel instead tests the campaign loop:
+##   host banks materials and really repairs the Engine (F7 debug repairs the rest),
+##   proposes Cinder (paying the upgrade), client confirms -> both fly to Cinder.
+##   On Cinder both harvest gold and launch; the CLIENT unlocks everything (debug)
+##   and proposes Glacis, the host confirms -> both fly to Glacis, harvest iron, launch.
 
 var role := ""
 var target := ""
@@ -28,6 +34,10 @@ var _run := 1
 var _results := []
 var _seen_over := false
 var _done := false
+var scenario := "expedition"
+var _scene: Node = null
+var _voted := false
+var _log := []
 
 
 func _ready() -> void:
@@ -36,6 +46,8 @@ func _ready() -> void:
 			var v := a.trim_prefix("--autotest=")
 			role = v.get_slice(":", 0)
 			target = v.substr(role.length() + 1) if v.contains(":") else ""
+		if a.begins_with("--scenario="):
+			scenario = a.trim_prefix("--scenario=")
 	if role == "":
 		queue_free()
 		return
@@ -67,8 +79,18 @@ func _process(delta: float) -> void:
 			_joined = true
 			Net.join_game(code, "Joiny")
 	var s := get_tree().current_scene
-	if s and s.name == "Planet" and s.world and s.avatars.has(Net.my_id):
-		_drive(s, delta)
+	if s and s.name == "Planet" and s.world and s.avatars.has(Net.my_id) and not s._leaving:
+		if s != _scene:
+			_scene = s
+			_voted = false
+			_seen_over = false
+			Game.debug_hold = false
+			if scenario == "travel":
+				_go("t_start" if s.planet_id == "earth" else "p_wait")
+		if scenario == "travel":
+			_drive_travel(s, delta)
+		else:
+			_drive(s, delta)
 	if _t > 200.0:
 		get_tree().quit(2)
 
@@ -157,6 +179,95 @@ func _drive(s: Node, delta: float) -> void:
 				_report(s)
 
 
+func _drive_travel(s: Node, delta: float) -> void:
+	_state_t += delta
+	var me: Node3D = s.avatars[Net.my_id]
+	var w: PlanetWorld = s.world
+	var ex: Expedition = s.expedition
+	var pack: Array = Game.packs.get(Net.my_id, [])
+	# Whoever did not propose confirms the course.
+	if not s._proposal.is_empty() and int(s._proposal.by) != Net.my_id and not _voted and _state_t > 0.8:
+		_voted = true
+		_log.append("%s: voted yes for %s" % [s.planet_id, s._proposal.planet])
+		s._on_vote(true)
+	if ex.is_over() and not _seen_over:
+		_seen_over = true
+		_results.append(ex.results.duplicate(true))
+		_log.append("%s: run over, hazard events %s" % [s.planet_id, s.hazards.events])
+		Game.debug_hold = false
+		_go("p_after")
+	match _state:
+		"t_start":
+			Game.debug_input = Vector2.ZERO
+			if _state_t > 1.5:
+				if role == "host":
+					# Pretend an Earth run went well: enough for the Engine and the Cinder upgrade.
+					Game.bank = { "wood": 6, "stone": 11, "scrap": 7, "gold": 0, "iron": 0, "crystal": 0 }
+					_goal_cell = w.cell_at(w.repair_markers["engine"].pos)
+					_go("t_to_engine")
+				else:
+					_go("t_idle")
+		"t_to_engine":
+			if _walk(w, me, _goal_cell) or _state_t > 10.0:
+				_go("t_repair")
+		"t_repair":
+			Game.debug_input = Vector2.ZERO
+			if Game.ship_parts.get("engine", false):
+				_log.append("earth: engine repaired, bank=%s" % [Game.bank])
+				s._debug("repair")
+				_go("t_to_pad")
+			elif _state_t > 6.0:
+				_log.append("earth: engine repair FAILED")
+				_go("t_to_pad")
+		"t_to_pad":
+			if _state_t > 0.5 and _walk(w, me, w.pad_cell):
+				_go("t_propose")
+		"t_propose":
+			Game.debug_input = Vector2.ZERO
+			if _state_t > 0.8:
+				_log.append("earth: proposing cinder, repaired=%s" % Game.ship_repaired())
+				s._on_propose("cinder")
+				_go("t_idle")
+		"t_idle":
+			Game.debug_input = Vector2.ZERO
+		"p_wait":
+			Game.debug_input = Vector2.ZERO
+			if _state_t > 2.6:
+				_log.append("%s: arrived" % s.planet_id)
+				_pick_node(w, me, w.def.resource_main)
+				_state = "p_to_node"
+		"to_node", "p_to_node":
+			if _walk(w, me, _goal_cell) or _state_t > 15.0:
+				_go("p_harvest")
+		"p_harvest":
+			Game.debug_input = Vector2.ZERO
+			if pack.size() >= 2 or _state_t > 10.0 or _goal_node < 0:
+				_goal_cell = _launch_cell(w)
+				_go("p_to_pad")
+			elif _goal_node < 0 or not w.nodes[_goal_node].alive or w.is_flooded(w.nodes[_goal_node].cell):
+				_pick_node(w, me, w.def.resource_main)
+				_state = "p_to_node"
+		"p_to_pad":
+			if _walk(w, me, _goal_cell) or _state_t > 20.0:
+				_go("p_hold")
+		"p_hold":
+			Game.debug_input = Vector2.ZERO
+			Game.debug_hold = true
+			if _state_t > 25.0 and role == "host":
+				s._debug("tide")    # stuck: end the run so the test can carry on
+		"p_after":
+			Game.debug_input = Vector2.ZERO
+			if s.planet_id == "cinder" and role == "join":
+				if _state_t > 1.0 and _state_t - delta <= 1.0:
+					s._debug("unlock")
+				if _state_t > 2.5 and _state_t - delta <= 2.5:
+					_log.append("cinder: proposing glacis, unlocked=%s" % [Game.unlocked])
+					s._on_propose("glacis")
+			if s.planet_id == "glacis" and _state_t > 1.5 and not _done:
+				_done = true
+				_report(s)
+
+
 func _go(st: String) -> void:
 	_state = st
 	_state_t = 0.0
@@ -241,6 +352,10 @@ func _report(s: Node) -> void:
 	]
 	for i in _results.size():
 		lines.append("run%d: %s" % [i + 1, _fmt(_results[i])])
+	lines.append("planet=%s unlocked=%s parts=%s" % [Game.planet, Game.unlocked, Game.ship_parts])
+	lines.append("hazard_events=%s" % [s.hazards.events])
+	for l in _log:
+		lines.append("log: " + l)
 	var img := get_viewport().get_texture().get_image()
 	img.save_png("user://autotest_%s.png" % role)
 	var f := FileAccess.open("user://autotest_%s.txt" % role, FileAccess.WRITE)

@@ -116,7 +116,8 @@ func _tick_running(delta: float, ids: Array) -> void:
 			anyone_on_pad = true
 			health[id] = minf(100.0, health[id] + SUIT_REPAIR * delta)
 		else:
-			oxygen -= (def.o2_drain + (def.o2_harvest if harvesting[id] > 0.0 else 0.0)) * delta
+			var extra: float = session.hazards.oxygen_drain_at(session.targets[id]) if session.hazards else 0.0
+			oxygen -= (def.o2_drain + (def.o2_harvest if harvesting[id] > 0.0 else 0.0) + extra) * delta
 	if anyone_on_pad:
 		oxygen += PAD_REFILL * delta
 	oxygen = clampf(oxygen, 0.0, 100.0)
@@ -130,7 +131,7 @@ func _tick_running(delta: float, ids: Array) -> void:
 		if world.is_flooded(world.cell_at(pos)):
 			_caught(id, "tide")
 		elif health[id] <= 0.0:
-			_caught(id, "oxygen")
+			_caught(id, "suit")
 	# Respawns.
 	for id in dead.keys():
 		dead[id] -= delta

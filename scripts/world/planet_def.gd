@@ -6,6 +6,10 @@ extends RefCounted
 var id := ""
 var display_name := ""
 var seed := 1
+var blurb := ""                  ## one line for the star map
+var resource_main := "wood"      ## the planet's signature resource
+var unlock_cost := {}            ## ship upgrade paid from the bank to fly here the first time
+var map_color := Color.WHITE     ## planet disc colour on the star map
 
 # --- shape -----------------------------------------------------------------
 var radius := 5                  ## hex radius of the main island
@@ -25,7 +29,11 @@ var sun_color := Color(1.0, 0.8, 0.6)
 var sun_energy := 1.4
 var fog_color := Color(0.8, 0.7, 0.6)
 var ambient := Color(0.6, 0.6, 0.7)
-var decorations: Array[String] = []   ## model paths scattered on grass tiles
+var decorations: Array = []      ## model paths (or [path, tint]) scattered on mid-level tiles
+var fog_density := 0.0025
+var ambient_energy := 0.45
+var particles := "none"          ## none | pollen | embers | snow | spores
+var particle_color := Color.WHITE
 
 # --- liquid / hazard ---------------------------------------------------------
 var liquid_type := "water"       ## water | lava | meltwater | acid
@@ -33,6 +41,20 @@ var liquid_color := Color(0.15, 0.45, 0.75, 0.8)
 var liquid_emission := 0.0
 var liquid_start_level := 0.5    ## in terrain levels
 var hazard_type := "none"        ## none | geysers | cracking_ice | spores
+var foam_color := Color(1, 1, 1)
+var deep_color := Color(0.05, 0.2, 0.45, 0.92)
+
+# --- hazards ---------------------------------------------------------------------
+var geyser_interval := 3.2       ## seconds between eruptions (shrinks as the tide rises)
+var geyser_warn := 1.6           ## glow telegraph before an eruption
+var geyser_damage := 35.0
+var geyser_push := 1.8
+var crack_fraction := 0.22       ## share of tiles that are cracked ice
+var crack_delay := 0.9           ## seconds after stepping on before it gives way
+var refreeze_time := 10.0
+var spore_count := 4
+var spore_radius := 1.9
+var spore_drain := 1.6           ## extra shared-oxygen % per second, per player inside
 
 # --- expedition tuning ----------------------------------------------------------
 var tide_duration := 150.0       ## seconds from leaving the pad until the pad floods
@@ -45,7 +67,7 @@ var rich_level := 2              ## nodes at or below this level are rich...
 var rich_bonus := 2              ## ...and hold this many extra resources
 
 # --- resources -----------------------------------------------------------------
-## type -> {resource, hp, regrow, models[], height, bands:[min,max level], count, color}
+## type -> {resource, hp, regrow, models[], height, bands:[min,max level], count, tint?, glow?}
 var node_types := {}
 
 

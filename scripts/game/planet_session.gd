@@ -16,6 +16,10 @@ const DEPOSIT_INTERVAL := 0.1
 const BUILD_RANGE := 1.5
 const BUILD_TIME := 1.0
 const CAM_OFFSET := Vector3(0, 10.5, 8.0)
+const REPAIR_RANGE := 1.0
+const REPAIR_TIME := 1.5
+const TRAVEL_TIME := 2.8
+const ARRIVE_TIME := 1.9
 
 var planet_id := "earth"
 var world: PlanetWorld
@@ -34,17 +38,33 @@ var _last_hold := false
 var _camera: Camera3D
 var _stockpile_anchor: Node3D
 var _was_suffocating := false
+var hazards: Hazards
+var _repair_progress := {}   ## part -> 0..1 (host computes, clients mirror)
+var _proposal := {}          ## star map course proposal {planet, by, by_name, cost}
+var _map_key := ""
+var _leaving := false        ## travelling: ignore the network until the next scene loads
+var _got_snapshot := false
+var _hello_t := 1.0
+var _cam_override := false
+var _arrive_t := 0.0
 
 
 func _ready() -> void:
 	world = PlanetWorld.new()
 	world.name = "World"
 	add_child(world)
+	planet_id = Game.planet
 	world.setup(Planets.get_def(planet_id))
+	for e in Game.built_tiles.get(planet_id, []):
+		world.build_tile(Vector2i(int(e[0]), int(e[1])), false)
 	expedition = Expedition.new()
 	expedition.name = "Expedition"
 	add_child(expedition)
 	expedition.setup(self, world)
+	hazards = Hazards.new()
+	hazards.name = "Hazards"
+	world.add_child(hazards)
+	hazards.setup(self, world)
 	_stockpile_anchor = Node3D.new()
 	_stockpile_anchor.position = world.stockpile_pos + Vector3(0, -0.4, 0)
 	world.add_child(_stockpile_anchor)
@@ -53,8 +73,13 @@ func _ready() -> void:
 	add_child(_camera)
 	hud = Hud.new()
 	add_child(hud)
+	hud.liquid_color = world.def.liquid_color
 	hud.next_pressed.connect(_on_next_pressed)
 	hud.menu_pressed.connect(func(): Game.return_to_menu(""))
+	hud.map_pressed.connect(_open_map)
+	hud.star_map.propose.connect(_on_propose)
+	hud.star_map.vote.connect(_on_vote)
+	hud.star_map.closed.connect(_close_map)
 
 	Net.message.connect(_on_message)
 	Net.peer_joined.connect(_on_peer_joined)
@@ -79,6 +104,36 @@ func _ready() -> void:
 	if me:
 		_camera.position = me.position + CAM_OFFSET
 		_camera.look_at(me.position)
+	if Game.arriving:
+		Game.arriving = false
+		_arrive()
+	else:
+		_welcome()
+
+
+## Landing sequence after travelling here.
+func _arrive() -> void:
+	_arrive_t = ARRIVE_TIME
+	hud.set_fade(1.0)
+	hud.fade_to(0.0, 0.9)
+	world.play_landing(ARRIVE_TIME - 0.1)
+	var me: Node3D = avatars.get(Net.my_id)
+	if me:
+		_camera.position = me.position + CAM_OFFSET * 2.4
+		_camera.look_at(me.position)
+	Audio.play("launch", -6.0, 0.8)
+	get_tree().create_timer(ARRIVE_TIME).timeout.connect(_welcome)
+
+
+func _welcome() -> void:
+	if not is_inside_tree():
+		return
+	var d := world.def
+	if d.id == "earth":
+		if not Game.ship_repaired():
+			hud.toast("The ship is wrecked. Repair the Engine, Hull and Antenna")
+		return
+	hud.toast("%s: %s" % [d.display_name, d.blurb])
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -86,7 +141,27 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	match event.keycode:
 		KEY_ESCAPE:
-			Game.return_to_menu("You left the game.")
+			if hud.star_map.visible:
+				_close_map()
+			else:
+				Game.return_to_menu("You left the game.")
+		KEY_M, KEY_TAB:
+			if hud.star_map.visible:
+				_close_map()
+			else:
+				_open_map()
+		KEY_Y:
+			if hud.star_map.visible and not _proposal.is_empty() and int(_proposal.by) != Net.my_id:
+				_on_vote(true)
+		KEY_N:
+			if hud.star_map.visible and not _proposal.is_empty():
+				_on_vote(false)
+		KEY_F7:
+			if OS.is_debug_build():
+				_debug("repair")
+		KEY_F8:
+			if OS.is_debug_build():
+				_debug("unlock")
 		KEY_F9:
 			# Debug builds only: push the tide 20 s forward.
 			if OS.is_debug_build():
@@ -115,6 +190,18 @@ func _host_debug(what: String) -> void:
 		"oxygen":
 			expedition.oxygen = 5.0
 			hud.toast("[debug] oxygen set to 5%")
+		"repair":
+			for part in Planets.SHIP_PARTS:
+				if not Game.ship_parts.get(part, false):
+					_do_repair(part, false)
+		"unlock":
+			for part in Planets.SHIP_PARTS:
+				if not Game.ship_parts.get(part, false):
+					_do_repair(part, false)
+			Game.unlocked = Planets.ORDER.duplicate()
+			var data := { "unlocked": Game.unlocked, "bank": Game.bank, "note": "[debug] all planets unlocked" }
+			Net.broadcast("campaign", data)
+			_apply_campaign(data)
 
 
 # ============================================================== input & movement
@@ -146,7 +233,9 @@ func _physics_process(delta: float) -> void:
 	_time += delta
 	var input := _read_input()
 	var hold := _read_hold()
-	if expedition.is_dead(Net.my_id) or expedition.is_over():
+	if _leaving:
+		return
+	if expedition.is_dead(Net.my_id) or expedition.is_over() or _arrive_t > 0.0:
 		input = Vector2.ZERO
 	_send_accum += delta
 	var tick := _send_accum >= 1.0 / SEND_RATE
@@ -163,11 +252,20 @@ func _physics_process(delta: float) -> void:
 			_host_harvest(delta)
 			_host_deposit(delta)
 			_host_build(delta)
+			_host_repair(delta)
 		_host_regrow()
 		expedition.tick(delta, avatars.keys())
+		hazards.host_tick(delta, expedition.is_running(), avatars.keys())
+		if not _proposal.is_empty() and _can_travel() != "":
+			_cancel_proposal(_can_travel())
 		if tick:
 			_broadcast_state()
 	else:
+		if not _got_snapshot:
+			_hello_t -= delta
+			if _hello_t <= 0.0:
+				_hello_t = 1.0
+				Net.send_to_host("hello")    # the host may still have been travelling
 		var me: Avatar = avatars.get(Net.my_id)
 		if me and not expedition.is_dead(Net.my_id):
 			var p := _move(Vector3(me.position.x, world.surface_y(me.position), me.position.z), input, delta)
@@ -181,9 +279,14 @@ func _physics_process(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	var k := 1.0 - exp(-12.0 * delta)
+	if _arrive_t > 0.0:
+		_arrive_t -= delta
+		if _arrive_t <= 0.0:
+			for id in avatars:
+				Fx.burst(world, avatars[id].position + Vector3(0, 0.6, 0), Color(1, 0.9, 0.6), 14, 0.9)
 	for id in avatars:
 		var a: Avatar = avatars[id]
-		a.visible = not expedition.is_dead(id)
+		a.visible = not expedition.is_dead(id) and _arrive_t <= 0.0
 		if not targets.has(id):
 			continue
 		var t: Vector3 = targets[id]
@@ -205,11 +308,14 @@ func _process(delta: float) -> void:
 		# Smooth vertical so stepping up a level looks like a hop, not a teleport.
 		a.position.y = lerpf(a.position.y, world.surface_y(a.position), 1.0 - exp(-16.0 * delta))
 	var me: Node3D = avatars.get(Net.my_id)
-	if me:
-		_camera.position = _camera.position.lerp(me.position + CAM_OFFSET, 1.0 - exp(-5.0 * delta))
+	if me and not _cam_override:
+		_camera.position = _camera.position.lerp(me.position + CAM_OFFSET, 1.0 - exp(-(2.5 if _arrive_t > 0.0 else 5.0) * delta))
 		_camera.look_at(_camera.position - CAM_OFFSET + Vector3(0, 0.6, 0))
+	if _leaving:
+		return
 	_update_ghosts()
 	_update_expedition_hud()
+	_update_map()
 
 
 # ============================================================== host rules
@@ -282,6 +388,246 @@ func _host_build(delta: float) -> void:
 			_build_progress.erase(c)
 
 
+func _host_repair(delta: float) -> void:
+	if planet_id != "earth":
+		return
+	for part in world.repair_markers.keys():
+		var mk: Dictionary = world.repair_markers[part]
+		var cost: Dictionary = Planets.SHIP_PARTS[part].cost
+		var standing := false
+		for id in avatars:
+			if not expedition.is_dead(id) and flat_dist(targets[id], mk.pos) < REPAIR_RANGE and _inputs.get(id, Vector2.ZERO).length() < 0.1:
+				standing = true
+		var prog: float = _repair_progress.get(part, 0.0)
+		if standing and Game.can_afford(cost):
+			prog += delta / REPAIR_TIME
+		else:
+			prog = maxf(0.0, prog - delta * 2.0)
+		if prog >= 1.0:
+			_repair_progress.erase(part)
+			_do_repair(part, true)
+		elif prog > 0.0:
+			_repair_progress[part] = prog
+		else:
+			_repair_progress.erase(part)
+
+
+func _do_repair(part: String, pay: bool) -> void:
+	if pay:
+		Game.spend(Planets.SHIP_PARTS[part].cost)
+	var msg := [part, Game.bank]
+	Net.broadcast("repaired", msg)
+	_apply_repaired(msg)
+
+
+# ============================================================== star map & travel
+
+## "" when the crew may set a course, otherwise why not.
+func _can_travel() -> String:
+	if not Game.ship_repaired():
+		return "Repair the ship first: Engine, Hull and Antenna."
+	if expedition.is_over():
+		return ""
+	if expedition.phase != Expedition.Phase.LANDED:
+		return "Courses can only be set before heading out or after an expedition ends."
+	for id in avatars:
+		if expedition.is_dead(id) or not world.on_pad(_pos(id)):
+			return "Both crew must be standing on the ship pad."
+	return ""
+
+
+func _pos(id: int) -> Vector3:
+	if Net.is_host:
+		return targets.get(id, avatars[id].position)
+	return avatars[id].position
+
+
+func _open_map() -> void:
+	if not Game.ship_repaired():
+		hud.toast("The ship can't fly yet - repair it first")
+		Audio.play("error", -6.0)
+		return
+	hud.star_map.visible = true
+	_map_key = ""
+	_update_map()
+	Audio.play("click")
+
+
+func _close_map() -> void:
+	hud.star_map.visible = false
+	if not _proposal.is_empty() and int(_proposal.by) == Net.my_id:
+		_on_vote(false)
+
+
+func _update_map() -> void:
+	if not hud.star_map.visible:
+		return
+	var reason := _can_travel()
+	var key := str([_proposal, reason, Game.bank, Game.unlocked, planet_id])
+	if key != _map_key:
+		_map_key = key
+		hud.star_map.refresh(planet_id, Game.unlocked, _proposal, Net.my_id, reason)
+
+
+func _on_propose(id: String) -> void:
+	if Net.is_host:
+		_host_propose(Net.my_id, id)
+	else:
+		Net.send_to_host("propose", id)
+
+
+func _on_vote(yes: bool) -> void:
+	if Net.is_host:
+		_host_vote(Net.my_id, yes)
+	else:
+		Net.send_to_host("vote", yes)
+
+
+func _host_propose(from: int, id: String) -> void:
+	if not _proposal.is_empty() or id == planet_id or not Planets.ORDER.has(id):
+		return
+	var reason := _can_travel()
+	if reason != "":
+		_send_toast(from, reason)
+		return
+	var cost := {}
+	if not Game.unlocked.has(id):
+		var idx := Planets.ORDER.find(id)
+		if not Game.unlocked.has(Planets.ORDER[idx - 1]):
+			return
+		cost = Planets.info(id).unlock_cost
+		if not Game.can_afford(cost):
+			_send_toast(from, "Not enough in the bank for that ship upgrade")
+			return
+	_proposal = { "planet": id, "by": from, "by_name": Net.players.get(from, "Player"), "cost": cost }
+	if avatars.size() <= 1:
+		_host_travel()    # solo: nobody else to ask
+		return
+	Net.broadcast("proposal", _proposal)
+	_apply_proposal(_proposal)
+
+
+func _host_vote(from: int, yes: bool) -> void:
+	if _proposal.is_empty():
+		return
+	if not yes:
+		_cancel_proposal("%s declined the course" % Net.players.get(from, "Crewmate") if from != int(_proposal.by) else "Course cancelled")
+		return
+	if from == int(_proposal.by):
+		return    # the other crewmate has to agree
+	_host_travel()
+
+
+func _cancel_proposal(why: String) -> void:
+	_proposal = {}
+	var data := { "why": why }
+	Net.broadcast("proposal", data)
+	_apply_proposal(data)
+
+
+func _host_travel() -> void:
+	var reason := _can_travel()
+	var cost: Dictionary = _proposal.get("cost", {})
+	if reason != "" or not Game.can_afford(cost):
+		_cancel_proposal(reason if reason != "" else "Not enough in the bank for that ship upgrade")
+		return
+	Game.spend(cost)
+	var dest: String = _proposal.planet
+	if not Game.unlocked.has(dest):
+		Game.unlocked.append(dest)
+	# Anything still in a backpack goes into the ship's hold.
+	for id in Game.packs:
+		for r in Game.packs[id]:
+			Game.bank[r] = int(Game.bank.get(r, 0)) + 1
+		Game.packs[id] = []
+	_proposal = {}
+	var data := { "planet": dest, "bank": Game.bank, "unlocked": Game.unlocked, "upgraded": not cost.is_empty() }
+	Net.broadcast("travel", data)
+	_apply_travel(data)
+
+
+func _send_toast(id: int, text: String) -> void:
+	if id == Net.my_id:
+		hud.toast(text)
+	else:
+		Net.send_to(id, "toast", text)
+
+
+func _apply_proposal(p: Dictionary) -> void:
+	_proposal = p if p.has("planet") else {}
+	if _proposal.is_empty():
+		if p.has("why"):
+			hud.toast(str(p.why))
+	elif int(_proposal.by) != Net.my_id:
+		hud.star_map.visible = true
+		hud.toast("%s wants to fly to %s - confirm on the star map (Y / N)" % [_proposal.by_name, Planets.info(_proposal.planet).display_name])
+		Audio.play("warn", -4.0)
+	_map_key = ""
+	_update_map()
+
+
+func _apply_travel(data: Dictionary) -> void:
+	_leaving = true
+	Game.set_bank(data.bank)
+	Game.unlocked = data.unlocked
+	Game.planet = str(data.planet)
+	Game.arriving = true
+	for id in Game.packs:
+		Game.packs[id] = []
+	hud.star_map.visible = false
+	hud.hide_results()
+	hud.set_launch("", 0.0)
+	hud.set_danger(0.0)
+	var dest := Planets.info(Game.planet).display_name
+	hud.toast(("Ship upgraded! " if data.get("upgraded", false) else "") + "Course set for " + dest)
+	Audio.set_siren(false)
+	Audio.play("launch")
+	for id in avatars:   # crew boards the ship
+		var a: Avatar = avatars[id]
+		var tw := a.create_tween()
+		tw.tween_property(a, "position", world.ship.position + Vector3(0, 0.6, 0), 0.45).set_trans(Tween.TRANS_QUAD)
+		tw.parallel().tween_property(a, "scale", Vector3.ONE * 0.05, 0.45)
+	world.play_takeoff()
+	_cam_override = true
+	var from := _camera.position
+	var pad := world.ship.position
+	var tw := create_tween()
+	tw.tween_interval(0.4)
+	tw.tween_method(func(t: float):
+		_camera.position = from.lerp(pad + Vector3(0, 18, 20), t * t)
+		_camera.look_at(world.ship.position + Vector3(0, 1.5, 0)), 0.0, 1.0, TRAVEL_TIME - 0.4)
+	get_tree().create_timer(1.7).timeout.connect(func(): hud.fade_to(1.0, 0.9))
+	get_tree().create_timer(TRAVEL_TIME).timeout.connect(func(): get_tree().change_scene_to_file(Game.PLANET_SCENE))
+
+
+func _apply_repaired(msg: Array) -> void:
+	var part: String = msg[0]
+	Game.ship_parts[part] = true
+	Game.set_bank(msg[1])
+	_repair_progress.erase(part)
+	world.repair_part(part)
+	Audio.play("build")
+	var done := 0
+	for p in Planets.SHIP_PARTS:
+		if Game.ship_parts.get(p, false):
+			done += 1
+	if Game.ship_repaired():
+		hud.toast("The ship is repaired! Stand on the pad together and press M for the star map")
+		Audio.play("launch", -6.0, 1.3)
+	else:
+		hud.toast("%s repaired (%d/3)" % [Planets.SHIP_PARTS[part].name, done])
+	_refresh_hud()
+
+
+func _apply_campaign(data: Dictionary) -> void:
+	Game.unlocked = data.get("unlocked", Game.unlocked)
+	Game.set_bank(data.get("bank", Game.bank))
+	if data.has("note"):
+		hud.toast(str(data.note))
+	_map_key = ""
+	_refresh_hud()
+
+
 func _host_regrow() -> void:
 	for n in world.nodes:
 		if not n.alive and _time >= n.get("regrow_at", INF):
@@ -312,7 +658,10 @@ func _broadcast_state() -> void:
 	var bp := []
 	for c in _build_progress:
 		bp.append([c.x, c.y, snappedf(_build_progress[c], 0.01)])
-	Net.broadcast("state", { "p": pos, "b": bp, "x": expedition.pack_state() })
+	var rp := []
+	for part in _repair_progress:
+		rp.append([part, snappedf(_repair_progress[part], 0.01)])
+	Net.broadcast("state", { "p": pos, "b": bp, "r": rp, "x": expedition.pack_state() })
 
 
 func _send_snapshot(to_id: int) -> void:
@@ -331,7 +680,8 @@ func _send_snapshot(to_id: int) -> void:
 		if not c.taken:
 			cans.append([c.id, c.cell.x, c.cell.y])
 	Net.send_to(to_id, "snapshot", { "nodes": nodes, "built": built, "bank": Game.bank, "packs": packs,
-		"canisters": cans, "results": expedition.results })
+		"canisters": cans, "results": expedition.results, "planet": planet_id, "unlocked": Game.unlocked,
+		"parts": Game.ship_parts, "built_all": Game.built_tiles, "proposal": _proposal })
 
 
 func _on_next_pressed() -> void:
@@ -343,6 +693,8 @@ func _on_next_pressed() -> void:
 # ============================================================== events (both sides)
 
 func _on_message(from_id: int, kind: String, data: Variant) -> void:
+	if _leaving:
+		return
 	if Net.is_host:
 		match kind:
 			"input":
@@ -354,6 +706,10 @@ func _on_message(from_id: int, kind: String, data: Variant) -> void:
 				_send_snapshot(from_id)
 			"debug":
 				_host_debug(str(data))
+			"propose":
+				_host_propose(from_id, str(data))
+			"vote":
+				_host_vote(from_id, bool(data))
 		return
 	match kind:
 		"state": _apply_state(data)
@@ -368,6 +724,12 @@ func _on_message(from_id: int, kind: String, data: Variant) -> void:
 		"respawn": apply_respawn(data)
 		"results": apply_results(data)
 		"restart": _apply_restart()
+		"repaired": _apply_repaired(data)
+		"proposal": _apply_proposal(data)
+		"travel": _apply_travel(data)
+		"campaign": _apply_campaign(data)
+		"toast": hud.toast(str(data))
+		_: hazards.on_message(kind, data)
 
 
 func _apply_state(data: Dictionary) -> void:
@@ -383,11 +745,30 @@ func _apply_state(data: Dictionary) -> void:
 	_build_progress.clear()
 	for e in data.get("b", []):
 		_build_progress[Vector2i(int(e[0]), int(e[1]))] = float(e[2])
+	_repair_progress.clear()
+	for e in data.get("r", []):
+		_repair_progress[str(e[0])] = float(e[1])
 	if data.has("x"):
 		expedition.unpack_state(data.x)
 
 
 func _apply_snapshot(data: Dictionary) -> void:
+	_got_snapshot = true
+	Game.unlocked = data.get("unlocked", Game.unlocked)
+	Game.built_tiles = data.get("built_all", Game.built_tiles)
+	for part in data.get("parts", {}):
+		Game.ship_parts[part] = bool(data.parts[part])
+	if str(data.get("planet", planet_id)) != planet_id:
+		# The crew is on another planet (late join): load that one instead.
+		Game.planet = str(data.planet)
+		Game.set_bank(data.get("bank", {}))
+		_leaving = true
+		get_tree().change_scene_to_file.call_deferred(Game.PLANET_SCENE)
+		return
+	for part in Game.ship_parts:
+		if Game.ship_parts[part]:
+			world.repair_part(part, false)
+	_apply_proposal(data.get("proposal", {}))
 	for e in data.get("nodes", []):
 		var n: Dictionary = world.nodes[int(e[0])]
 		n.hp = int(e[1])
@@ -422,7 +803,7 @@ func _apply_hit(msg: Array) -> void:
 		a.face_towards(n.pos)
 		a.swing(res)
 		var info: Dictionary = Planets.RESOURCES[res]
-		Fx.fly_pickup(world, info.model, n.pos + Vector3(0, 0.7, 0), a, func():
+		Fx.fly_pickup(world, res, n.pos + Vector3(0, 0.7, 0), a, func():
 			if is_instance_valid(a):
 				a.set_pack(Game.packs.get(pid, []))
 				Fx.float_text(world, a.position + Vector3(0, 2.2, 0), "+1 " + info.name, info.color.lightened(0.3))
@@ -443,7 +824,7 @@ func _apply_deposit(msg: Array) -> void:
 	var info: Dictionary = Planets.RESOURCES[res]
 	if a:
 		a.set_pack(msg[3])
-		Fx.fly_pickup(world, info.model, a.position + Vector3(0, 1.0, 0), _stockpile_anchor, func():
+		Fx.fly_pickup(world, res, a.position + Vector3(0, 1.0, 0), _stockpile_anchor, func():
 			Fx.float_text(world, world.stockpile_pos + Vector3(0, 1.8, 0), "+1 " + info.name, info.color.lightened(0.3), 44)
 			Audio.play("deposit", -6.0)
 			hud.pulse_bank(res))
@@ -454,6 +835,7 @@ func _apply_built(msg: Array) -> void:
 	var c := Vector2i(int(msg[0]), int(msg[1]))
 	Game.set_bank(msg[2])
 	_build_progress.erase(c)
+	Game.record_built(planet_id, c)
 	world.build_tile(c)
 	Audio.play("build")
 	Fx.float_text(world, Hex.to_world(c, world.tiles[c].level) + Vector3(0, 1.5, 0), "Land raised!", Color(0.6, 1, 0.6), 64)
@@ -479,13 +861,14 @@ func apply_caught(msg: Array) -> void:
 		a.set_pack([])
 		var liquid_col: Color = world.def.liquid_color
 		Fx.burst(world, a.position + Vector3(0, 0.5, 0), liquid_col.lightened(0.3), 30, 1.6)
-		var what := "the tide" if reason == "tide" else "lack of oxygen"
+		var what: String = { "tide": "the tide", "ice": "breaking ice" }.get(reason, "a suit failure")
 		var name: String = Net.players.get(pid, "Player")
 		Fx.float_text(world, a.position + Vector3(0, 2.0, 0), "Lost %d items!" % lost.size() if lost.size() > 0 else "Caught!", Color(1, 0.5, 0.4), 60)
 		hud.toast("%s was caught by %s%s" % [name, what, (" and lost %d items" % lost.size()) if lost.size() > 0 else ""])
-	Audio.play("splash" if reason == "tide" else "caught")
+	var wet := reason == "tide" or reason == "ice"
+	Audio.play("splash" if wet else "caught")
 	if pid == Net.my_id:
-		hud.flash(Color(0.2, 0.5, 1.0, 0.5) if reason == "tide" else Color(0.8, 0.2, 0.2, 0.5))
+		hud.flash(Color(0.2, 0.5, 1.0, 0.5) if wet else Color(0.8, 0.2, 0.2, 0.5))
 	_refresh_hud()
 
 
@@ -524,6 +907,8 @@ func apply_results(r: Dictionary) -> void:
 
 func _apply_restart() -> void:
 	expedition.reset()
+	hazards.reset()
+	_proposal = {}
 	hud.hide_results()
 	for id in avatars:
 		var p := _spawn_point(id)
@@ -575,7 +960,7 @@ func _spawn_point(id: int) -> Vector3:
 	ids.sort()
 	var index := maxi(0, ids.find(id))
 	var around := Hex.neighbors(world.pad_cell)
-	var c: Vector2i = around[(4 + index * 2) % around.size()]
+	var c: Vector2i = around[[4, 3, 0, 2][index % 4]]
 	if world.walk_level(c) < 0:
 		c = world.pad_cell
 	return world.cell_center(c)
@@ -604,6 +989,7 @@ func _refresh_hud() -> void:
 	hud.set_bank(Game.bank)
 	hud.set_pack(Game.packs.get(Net.my_id, []), Game.pack_capacity)
 	hud.set_room(Net.room_code, Net.players.size())
+	hud.set_repair(Game.ship_parts, planet_id == "earth" and not Game.ship_repaired())
 
 
 func _update_ghosts() -> void:
@@ -611,6 +997,8 @@ func _update_ghosts() -> void:
 		var t: Dictionary = world.tiles[c]
 		if not t.built:
 			world.set_ghost_state(c, Game.can_afford(t.cost), _build_progress.get(c, 0.0))
+	for part in world.repair_markers:
+		world.set_repair_state(part, Game.can_afford(Planets.SHIP_PARTS[part].cost), _repair_progress.get(part, 0.0))
 
 
 func _update_expedition_hud() -> void:
@@ -663,10 +1051,29 @@ func _hint_text() -> String:
 			if Game.can_afford(t.cost):
 				return "Stand still to raise this land (%s)" % PlanetWorld.cost_text(t.cost).trim_prefix("Build: ")
 			return "Not enough in the bank: %s" % PlanetWorld.cost_text(t.cost).trim_prefix("Build: ")
+	for part in world.repair_markers:
+		var mk: Dictionary = world.repair_markers[part]
+		if flat_dist(me.position, mk.pos) < REPAIR_RANGE + 0.3:
+			var info: Dictionary = Planets.SHIP_PARTS[part]
+			var cost := PlanetWorld.cost_text(info.cost).trim_prefix("Build: ")
+			if Game.can_afford(info.cost):
+				return "Stand still to repair the %s (%s)" % [info.name, cost]
+			return "%s repair needs %s in the bank" % [info.name, cost]
+	if e.is_running() and hazards.in_spores(me.position):
+		return "Spore cloud! The shared oxygen drains much faster in here"
+	if e.is_running() and world.cracked.has(world.cell_at(me.position)):
+		return "Cracked ice - keep moving!"
 	if pack.size() >= Game.pack_capacity:
 		return "Backpack full! Bank it at the Stockpile or launch"
 	if e.phase == Expedition.Phase.LANDED and world.on_pad(me.position):
-		return "Gold rings = rich nodes on low ground. Grab O2 canisters to refill the shared tank"
+		if planet_id == "earth" and not Game.ship_repaired():
+			return "Repair the ship: bank materials, then stand at the glowing markers on the pad"
+		var tip: String = {
+			"geysers": "Glowing tiles erupt a moment later - step off them!",
+			"cracking_ice": "Cracked ice gives way a moment after you step on it",
+			"spores": "Avoid the drifting spore clouds: they drain the shared oxygen",
+		}.get(world.def.hazard_type, "Gold rings = rich nodes on low ground. Grab O2 canisters to refill the shared tank")
+		return tip + ("   ·   M: star map" if Game.ship_repaired() else "")
 	return ""
 
 

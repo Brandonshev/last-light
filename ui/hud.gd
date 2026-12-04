@@ -10,6 +10,7 @@ extends CanvasLayer
 
 signal next_pressed
 signal menu_pressed
+signal map_pressed
 
 const FONT := "res://assets/kenney/fonts/Kenney Future.ttf"
 
@@ -41,6 +42,11 @@ var _flash: ColorRect
 var _results: PanelContainer
 var _results_body: VBoxContainer
 var _danger_level := 0.0
+var liquid_color := Color(0.2, 0.55, 0.9)
+var star_map: StarMap
+var _repair_panel: PanelContainer
+var _repair_rows := {}
+var _fade: ColorRect
 var _t := 0.0
 
 const O2_W := 420.0
@@ -79,6 +85,13 @@ func _ready() -> void:
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_toast)
 	_build_results()
+	star_map = StarMap.new()
+	add_child(star_map)
+	_fade = ColorRect.new()
+	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_fade.color = Color(0, 0, 0, 0)
+	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_fade)
 
 
 func _build_bank() -> void:
@@ -101,6 +114,18 @@ func _build_bank() -> void:
 		vb.add_child(row)
 		_bank_rows[res] = l
 		_bank_icons[res] = icon
+	# Ship repair checklist (Earth, until the ship can fly).
+	_repair_panel = _panel(false)
+	_repair_panel.visible = false
+	vb.add_child(_repair_panel)
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 2)
+	_repair_panel.add_child(rv)
+	rv.add_child(_label("SHIP REPAIR", 13, Color(0.5, 0.9, 1.0)))
+	for part in Planets.SHIP_PARTS:
+		var l := _label("", 14)
+		rv.add_child(l)
+		_repair_rows[part] = l
 
 
 func _build_oxygen() -> void:
@@ -269,8 +294,33 @@ func _process(delta: float) -> void:
 
 
 func set_bank(bank: Dictionary) -> void:
+	var known := Planets.known_resources(Game.unlocked)
 	for res in _bank_rows:
-		_bank_rows[res].text = "%s  %d" % [Planets.RESOURCES[res].name, int(bank.get(res, 0))]
+		var n := int(bank.get(res, 0))
+		_bank_rows[res].text = "%s  %d" % [Planets.RESOURCES[res].name, n]
+		_bank_rows[res].get_parent().visible = n > 0 or known.has(res)
+
+
+## parts: id -> bool. Hidden once everything is repaired.
+func set_repair(parts: Dictionary, show: bool) -> void:
+	_repair_panel.visible = show
+	if not show:
+		return
+	for part in _repair_rows:
+		var info: Dictionary = Planets.SHIP_PARTS[part]
+		var done: bool = parts.get(part, false)
+		var cost := PlanetWorld.cost_text(info.cost).trim_prefix("Build: ")
+		_repair_rows[part].text = ("[x] " + info.name) if done else ("[ ] %s  (%s)" % [info.name, cost])
+		_repair_rows[part].add_theme_color_override("font_color", Color(0.6, 1.0, 0.6) if done else (Color(1, 1, 0.8) if Game.can_afford(info.cost) else Color(1, 1, 1, 0.75)))
+
+
+func fade_to(alpha: float, duration: float) -> void:
+	var tw := _fade.create_tween()
+	tw.tween_property(_fade, "color:a", alpha, duration)
+
+
+func set_fade(alpha: float) -> void:
+	_fade.color.a = alpha
 
 
 func pulse_bank(res: String) -> void:
@@ -321,7 +371,7 @@ func set_tide(level: float, pad_level: int, you_level: int, seconds_left: float)
 	_tide_you_mark.visible = you_level >= 0
 	_tide_you_mark.position.y = TIDE_H * (1.0 - clampf(you_level / top, 0.0, 1.0)) - 1
 	var danger := level > pad_level - 1.3
-	_tide_fill.color = Color(0.9, 0.3, 0.25) if danger else Color(0.2, 0.55, 0.9)
+	_tide_fill.color = Color(0.9, 0.3, 0.25) if danger else Color(liquid_color, 1.0)
 	if seconds_left >= 0.0:
 		_tide_label.text = "Pad floods\nin %d:%02d" % [int(seconds_left) / 60, int(seconds_left) % 60]
 		_tide_label.add_theme_color_override("font_color", Color(1, 0.45, 0.35) if seconds_left < 30.0 else Color.WHITE)
@@ -351,7 +401,7 @@ func set_launch(text: String, progress: float) -> void:
 
 
 func set_room(code: String, crew: int) -> void:
-	_room.text = "Room %s  ·  Crew %d\nWASD move · E launch · Esc leave" % [code if code != "" else "LAN", crew]
+	_room.text = "Room %s  ·  Crew %d\nWASD move · E launch · M star map · Esc leave" % [code if code != "" else "LAN", crew]
 
 
 func update_hint(text: String) -> void:
@@ -385,6 +435,13 @@ func show_results(r: Dictionary, is_host: bool) -> void:
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	buttons.add_theme_constant_override("separation", 12)
 	_results_body.add_child(buttons)
+	if Game.ship_repaired():
+		var map := Button.new()
+		map.text = "Star map"
+		map.custom_minimum_size = Vector2(150, 44)
+		map.add_theme_font_size_override("font_size", 18)
+		map.pressed.connect(func(): map_pressed.emit())
+		buttons.add_child(map)
 	if is_host:
 		var next := Button.new()
 		next.text = "Next expedition"

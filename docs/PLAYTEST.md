@@ -8,7 +8,7 @@ Two builds are in `export/`:
 | `export/test/Last Light TEST build.zip` | Same game with debug keys, so you can skip ahead. Never submit this one. |
 
 TEST build keys (any player; on a Mac press **fn** + the key):
-F6 = +40 of every material · F7 = repair the ship · F8 = repair + unlock all planets · F9 = tide +20 s · F10 = oxygen to 5%.
+F6 = +40 of every material · F7 = repair the ship · F8 = repair + unlock all planets · F9 = tide +20 s · F10 = oxygen to 5% · F11 = this window keeps holding E (for two windows on one keyboard).
 
 Both builds share one save per machine. The save lives on the **host**:
 - Windows: `%APPDATA%\Godot\app_userdata\Last Light\last_light_save.json`

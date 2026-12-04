@@ -235,6 +235,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_F10:
 			if OS.is_debug_build():
 				_debug("oxygen")
+		KEY_F11:
+			# Debug builds only: this window keeps "holding E", so one person
+			# with two windows on one keyboard can still launch together.
+			if OS.is_debug_build():
+				Game.debug_hold = not Game.debug_hold
+				hud.toast("[debug] auto-hold E %s" % ("ON" if Game.debug_hold else "OFF"))
 
 
 func _debug(what: String) -> void:

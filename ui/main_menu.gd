@@ -98,6 +98,22 @@ func _ready() -> void:
 	bd.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bd)
 	move_child(bd, 0)
+	# Title logo: the app icon emblem beside the wordmark.
+	var title: Label = $Header/Title
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 18)
+	$Header.add_child(row)
+	$Header.move_child(row, title.get_index())
+	var emblem := TextureRect.new()
+	emblem.texture = load("res://assets/branding/icon_128.png")
+	emblem.custom_minimum_size = Vector2(84, 84)
+	emblem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	emblem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	title.reparent(row)
+	row.add_child(emblem)
+	row.move_child(emblem, 0)
+	title.text = "LAST LIGHT"
 	var pitch := Label.new()
 	pitch.text = "Online co-op for 2  ·  harvest dying worlds  ·  bank it before the tide  ·  shield the sun"
 	pitch.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

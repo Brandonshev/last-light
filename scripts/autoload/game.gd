@@ -2,7 +2,7 @@ extends Node
 ## Global game state. Single source of truth for the build version.
 ## The host's copy of bank/packs is authoritative; clients mirror it.
 
-const VERSION := "v0.8.0"
+const VERSION := "v0.9.0"
 const MENU_SCENE := "res://ui/main_menu.tscn"
 const PLANET_SCENE := "res://scenes/planet.tscn"
 

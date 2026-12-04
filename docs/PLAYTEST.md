@@ -20,6 +20,59 @@ Tick each box. Write down anything odd, with **which machine** and **roughly whe
 
 ---
 
+## Solo test on one Windows PC (two windows, TEST build)
+
+Only the window you last clicked takes your keys, so always click a window before playing in it.
+
+**Set up**
+1. Open `last-light\export\test`, right-click **Last Light TEST build.zip** → **Extract All** → **Extract**.
+2. `Win + R` → `%APPDATA%\Godot\app_userdata\Last Light` → rename `last_light_save.json` to `old_save.json`.
+3. In the extracted folder, double-click **Last Light.exe** (if a blue box appears: **More info → Run anyway**). Do it again so there are **two windows**. Put them side by side.
+
+**Join**
+4. **Left:** type `A` → **Host**. Note the 4-letter code.
+5. **Right:** type `B` → type the code in lower case → **Join**.
+6. **Left:** **Start**. ✅ Both astronauts appear on Earth, in different colours.
+
+**Harvest, oxygen, launch**
+7. **Left:** walk into trees and rocks. ✅ Items stack on your back; the right window shows A moving.
+8. **Left:** carry them to the stockpile. ✅ The bank goes up in both windows.
+9. ✅ The oxygen bar (top) matches in both windows. A blue canister refills it.
+10. **Right:** walk B onto the ship pad → press **F11** ("auto-hold E ON").
+11. **Left:** walk A onto the pad → **hold E**. ✅ The ship launches; results show in both windows.
+
+**Tide loss**
+12. Next run. **Right:** press **F11** to turn auto-hold off, harvest a few items, stay out.
+13. **Left:** press **F9** a few times. ✅ The tide catches B; results show B's items as **Lost**.
+
+**Repair and vote**
+14. **Left:** press **F7** (repair), then **F6** (materials).
+15. **Left:** at the Risky Tech bench press **E** and propose one. **Right:** press **N** → ✅ refused. Propose again, **Y** in both → ✅ installed, HUD shows RISKY TECH.
+
+**Every planet**
+16. **Left:** **F8** → **M** → pick **Cinder**. **Right:** **Y**.
+17. Do a quick run, launch (F11 on the right). ✅ Lava and geysers look the same in both windows.
+18. Repeat for **Glacis**, **Mire**, then **Earth**.
+
+**Shield**
+19. **Left:** **F6** → Shield Console → **E** to build a segment. ✅ A panel appears around the sun in both windows.
+
+**Disconnect and save**
+20. During a run, close the **right** window. ✅ Left says "B left - the room stays open for them".
+21. Open the game again, type `B` and the same code → **Join**. ✅ B is back in the game.
+22. Close the **left** window. ✅ The right window goes back to the menu, no freeze.
+23. Open the game, type `A` → **Host**. ✅ **Continue** is offered and progress is there.
+
+**Release build (2 minutes)**
+24. In `export`, extract **Game A.zip**. Open its **Last Light.exe** twice.
+25. Host and join as before, press **F6**. ✅ Nothing happens (no cheat keys in the real game).
+
+**Report:** for each problem, the step number, which window, what you expected, what happened. Or "no issues".
+
+---
+
+## Two machines (Windows + Mac)
+
 ## 0. Mac install (release build, `Game A.zip`)
 
 - [ ] Copy `Game A.zip` to the Mac (AirDrop, USB or download; a download is the realistic judge case).

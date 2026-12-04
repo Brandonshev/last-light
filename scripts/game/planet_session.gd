@@ -2,16 +2,16 @@ extends Node3D
 ## One planet visit, shared by both players.
 ##
 ## HOST owns the truth: player positions (from inputs), node health, backpacks,
-## the shared bank and which tiles are built. It sends events ("hit", "deposit",
-## "built", "regrow") plus a 20 Hz position snapshot. CLIENTS predict their own
-## movement, interpolate everyone else and play every event's effects, so both
-## screens show the same world.
+## the shared bank, built tiles and the Expedition (tide, shared oxygen, suits).
+## It sends events ("hit", "deposit", "caught", ...) plus a 20 Hz snapshot.
+## CLIENTS predict their own movement, interpolate everyone else and play every
+## event's effects, so both screens show the same world.
 
 const SPEED := 5.0
 const SEND_RATE := 20.0
 const HARVEST_RANGE := 1.35
 const SWING_TIME := 0.45
-const DEPOSIT_RANGE := 2.0
+const DEPOSIT_RANGE := 1.6
 const DEPOSIT_INTERVAL := 0.1
 const BUILD_RANGE := 1.5
 const BUILD_TIME := 1.0
@@ -19,6 +19,7 @@ const CAM_OFFSET := Vector3(0, 10.5, 8.0)
 
 var planet_id := "earth"
 var world: PlanetWorld
+var expedition: Expedition
 var hud: Hud
 var avatars := {}            ## id -> Avatar
 var targets := {}            ## id -> Vector3 authoritative position
@@ -29,8 +30,10 @@ var _build_progress := {}    ## cell -> 0..1 (host computes, clients mirror)
 var _time := 0.0
 var _send_accum := 0.0
 var _last_input := Vector2.ZERO
+var _last_hold := false
 var _camera: Camera3D
 var _stockpile_anchor: Node3D
+var _was_suffocating := false
 
 
 func _ready() -> void:
@@ -38,6 +41,10 @@ func _ready() -> void:
 	world.name = "World"
 	add_child(world)
 	world.setup(Planets.get_def(planet_id))
+	expedition = Expedition.new()
+	expedition.name = "Expedition"
+	add_child(expedition)
+	expedition.setup(self, world)
 	_stockpile_anchor = Node3D.new()
 	_stockpile_anchor.position = world.stockpile_pos + Vector3(0, -0.4, 0)
 	world.add_child(_stockpile_anchor)
@@ -46,6 +53,8 @@ func _ready() -> void:
 	add_child(_camera)
 	hud = Hud.new()
 	add_child(hud)
+	hud.next_pressed.connect(_on_next_pressed)
+	hud.menu_pressed.connect(func(): Game.return_to_menu(""))
 
 	Net.message.connect(_on_message)
 	Net.peer_joined.connect(_on_peer_joined)
@@ -64,6 +73,7 @@ func _ready() -> void:
 			Game.packs[id] = Game.packs.get(id, [])
 	else:
 		Net.send_to_host("hello")     # ask for the full world state
+	on_phase_changed(expedition.phase)
 	_refresh_hud()
 	var me: Node3D = avatars.get(Net.my_id)
 	if me:
@@ -72,8 +82,39 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		Game.return_to_menu("You left the game.")
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	match event.keycode:
+		KEY_ESCAPE:
+			Game.return_to_menu("You left the game.")
+		KEY_F9:
+			# Debug builds only: push the tide 20 s forward.
+			if OS.is_debug_build():
+				_debug("tide")
+		KEY_F10:
+			if OS.is_debug_build():
+				_debug("oxygen")
+
+
+func _debug(what: String) -> void:
+	if Net.is_host:
+		_host_debug(what)
+	else:
+		Net.send_to_host("debug", what)
+
+
+func _host_debug(what: String) -> void:
+	if not OS.is_debug_build():
+		return
+	match what:
+		"tide":
+			if expedition.phase == Expedition.Phase.LANDED:
+				expedition._start()
+			expedition.elapsed += 20.0
+			hud.toast("[debug] tide +20 s")
+		"oxygen":
+			expedition.oxygen = 5.0
+			hud.toast("[debug] oxygen set to 5%")
 
 
 # ============================================================== input & movement
@@ -89,6 +130,12 @@ func _read_input() -> Vector2:
 	return v.normalized() if v.length() > 1.0 else v
 
 
+func _read_hold() -> bool:
+	if Game.debug_hold:
+		return true
+	return get_window().has_focus() and (Input.is_physical_key_pressed(KEY_E) or Input.is_physical_key_pressed(KEY_SPACE))
+
+
 func _move(p: Vector3, dir: Vector2, delta: float) -> Vector3:
 	var np := world.try_move(p, Vector3(dir.x, 0, dir.y) * SPEED * delta)
 	np.y = world.surface_y(np)
@@ -98,35 +145,45 @@ func _move(p: Vector3, dir: Vector2, delta: float) -> Vector3:
 func _physics_process(delta: float) -> void:
 	_time += delta
 	var input := _read_input()
+	var hold := _read_hold()
+	if expedition.is_dead(Net.my_id) or expedition.is_over():
+		input = Vector2.ZERO
 	_send_accum += delta
 	var tick := _send_accum >= 1.0 / SEND_RATE
 	if tick:
 		_send_accum = 0.0
 	if Net.is_host:
 		_inputs[Net.my_id] = input
+		expedition.holding[Net.my_id] = hold
 		for id in avatars:
+			if expedition.is_dead(id) or expedition.is_over():
+				continue
 			targets[id] = _move(targets.get(id, avatars[id].position), _inputs.get(id, Vector2.ZERO), delta)
-		_host_harvest(delta)
-		_host_deposit(delta)
-		_host_build(delta)
+		if not expedition.is_over():
+			_host_harvest(delta)
+			_host_deposit(delta)
+			_host_build(delta)
 		_host_regrow()
+		expedition.tick(delta, avatars.keys())
 		if tick:
 			_broadcast_state()
 	else:
 		var me: Avatar = avatars.get(Net.my_id)
-		if me:
+		if me and not expedition.is_dead(Net.my_id):
 			var p := _move(Vector3(me.position.x, world.surface_y(me.position), me.position.z), input, delta)
 			me.position.x = p.x
 			me.position.z = p.z
-		if tick and (input != _last_input or input != Vector2.ZERO):
-			Net.send_to_host("input", [snappedf(input.x, 0.01), snappedf(input.y, 0.01)])
+		if tick and (input != _last_input or input != Vector2.ZERO or hold != _last_hold):
+			Net.send_to_host("input", [snappedf(input.x, 0.01), snappedf(input.y, 0.01), 1 if hold else 0])
 			_last_input = input
+			_last_hold = hold
 
 
 func _process(delta: float) -> void:
 	var k := 1.0 - exp(-12.0 * delta)
 	for id in avatars:
 		var a: Avatar = avatars[id]
+		a.visible = not expedition.is_dead(id)
 		if not targets.has(id):
 			continue
 		var t: Vector3 = targets[id]
@@ -135,7 +192,7 @@ func _process(delta: float) -> void:
 			a.position.z = t.z
 		elif id == Net.my_id:
 			var err := Vector2(a.position.x - t.x, a.position.z - t.z).length()
-			if err > 2.5:
+			if err > 2.5 or expedition.is_dead(id):
 				a.position = t
 			elif _last_input == Vector2.ZERO and err > 0.02:
 				var p := a.position.lerp(t, 1.0 - exp(-4.0 * delta))
@@ -152,7 +209,7 @@ func _process(delta: float) -> void:
 		_camera.position = _camera.position.lerp(me.position + CAM_OFFSET, 1.0 - exp(-5.0 * delta))
 		_camera.look_at(_camera.position - CAM_OFFSET + Vector3(0, 0.6, 0))
 	_update_ghosts()
-	hud.update_hint(_hint_text())
+	_update_expedition_hud()
 
 
 # ============================================================== host rules
@@ -160,7 +217,7 @@ func _process(delta: float) -> void:
 func _host_harvest(delta: float) -> void:
 	for id in avatars:
 		_swing_cd[id] = _swing_cd.get(id, 0.0) - delta
-		if _swing_cd[id] > 0.0:
+		if _swing_cd[id] > 0.0 or expedition.is_dead(id):
 			continue
 		var pack: Array = Game.packs.get(id, [])
 		if pack.size() >= Game.pack_capacity:
@@ -169,6 +226,7 @@ func _host_harvest(delta: float) -> void:
 		if n.is_empty():
 			continue
 		_swing_cd[id] = SWING_TIME
+		expedition.harvesting[id] = SWING_TIME + 0.2
 		n.hp -= 1
 		pack.append(n.resource)
 		Game.packs[id] = pack
@@ -183,7 +241,7 @@ func _host_harvest(delta: float) -> void:
 func _host_deposit(delta: float) -> void:
 	for id in avatars:
 		var pack: Array = Game.packs.get(id, [])
-		if pack.is_empty() or _flat_dist(targets[id], world.stockpile_pos) > DEPOSIT_RANGE:
+		if pack.is_empty() or expedition.is_dead(id) or flat_dist(targets[id], world.stockpile_pos) > DEPOSIT_RANGE:
 			_deposit_cd[id] = 0.15
 			continue
 		_deposit_cd[id] = _deposit_cd.get(id, 0.0) - delta
@@ -192,6 +250,7 @@ func _host_deposit(delta: float) -> void:
 		_deposit_cd[id] = DEPOSIT_INTERVAL
 		var res: String = pack.pop_back()
 		Game.bank[res] = Game.bank.get(res, 0) + 1
+		expedition.record_collected(res)
 		var msg := [id, res, Game.bank, pack]
 		Net.broadcast("deposit", msg)
 		_apply_deposit(msg)
@@ -204,7 +263,7 @@ func _host_build(delta: float) -> void:
 			continue
 		var standing := false
 		for id in avatars:
-			if _flat_dist(targets[id], Hex.to_world(c)) < BUILD_RANGE and _inputs.get(id, Vector2.ZERO).length() < 0.1:
+			if not expedition.is_dead(id) and flat_dist(targets[id], Hex.to_world(c)) < BUILD_RANGE and _inputs.get(id, Vector2.ZERO).length() < 0.1:
 				standing = true
 		var prog: float = _build_progress.get(c, 0.0)
 		if standing and Game.can_afford(t.cost):
@@ -236,9 +295,9 @@ func _nearest_node(p: Vector3, max_dist: float) -> Dictionary:
 	var best := {}
 	var best_d := max_dist
 	for n in world.nodes:
-		if not n.alive or n.locked:
+		if not n.alive or n.locked or world.is_flooded(n.cell):
 			continue
-		var d := _flat_dist(p, n.pos)
+		var d := flat_dist(p, n.pos)
 		if d < best_d:
 			best_d = d
 			best = n
@@ -253,7 +312,7 @@ func _broadcast_state() -> void:
 	var bp := []
 	for c in _build_progress:
 		bp.append([c.x, c.y, snappedf(_build_progress[c], 0.01)])
-	Net.broadcast("state", { "p": pos, "b": bp })
+	Net.broadcast("state", { "p": pos, "b": bp, "x": expedition.pack_state() })
 
 
 func _send_snapshot(to_id: int) -> void:
@@ -267,38 +326,48 @@ func _send_snapshot(to_id: int) -> void:
 	var packs := []
 	for id in Game.packs:
 		packs.append([id, Game.packs[id]])
-	Net.send_to(to_id, "snapshot", { "nodes": nodes, "built": built, "bank": Game.bank, "packs": packs })
+	var cans := []
+	for c in expedition.canisters:
+		if not c.taken:
+			cans.append([c.id, c.cell.x, c.cell.y])
+	Net.send_to(to_id, "snapshot", { "nodes": nodes, "built": built, "bank": Game.bank, "packs": packs,
+		"canisters": cans, "results": expedition.results })
+
+
+func _on_next_pressed() -> void:
+	if Net.is_host:
+		Net.broadcast("restart")
+		_apply_restart()
 
 
 # ============================================================== events (both sides)
 
 func _on_message(from_id: int, kind: String, data: Variant) -> void:
-	match kind:
-		"input":
-			if Net.is_host and data is Array and data.size() == 2:
-				_inputs[from_id] = Vector2(float(data[0]), float(data[1])).limit_length(1.0)
-		"hello":
-			if Net.is_host:
+	if Net.is_host:
+		match kind:
+			"input":
+				if data is Array and data.size() >= 2:
+					_inputs[from_id] = Vector2(float(data[0]), float(data[1])).limit_length(1.0)
+					expedition.holding[from_id] = data.size() > 2 and int(data[2]) == 1
+			"hello":
 				_ensure_avatar(from_id)
 				_send_snapshot(from_id)
-		"state":
-			if not Net.is_host:
-				_apply_state(data)
-		"snapshot":
-			if not Net.is_host:
-				_apply_snapshot(data)
-		"hit":
-			if not Net.is_host:
-				_apply_hit(data)
-		"deposit":
-			if not Net.is_host:
-				_apply_deposit(data)
-		"built":
-			if not Net.is_host:
-				_apply_built(data)
-		"regrow":
-			if not Net.is_host:
-				_apply_regrow(int(data))
+			"debug":
+				_host_debug(str(data))
+		return
+	match kind:
+		"state": _apply_state(data)
+		"snapshot": _apply_snapshot(data)
+		"hit": _apply_hit(data)
+		"deposit": _apply_deposit(data)
+		"built": _apply_built(data)
+		"regrow": _apply_regrow(int(data))
+		"canisters": expedition.apply_canisters(data)
+		"canister": expedition.apply_canister(data)
+		"caught": apply_caught(data)
+		"respawn": apply_respawn(data)
+		"results": apply_results(data)
+		"restart": _apply_restart()
 
 
 func _apply_state(data: Dictionary) -> void:
@@ -314,6 +383,8 @@ func _apply_state(data: Dictionary) -> void:
 	_build_progress.clear()
 	for e in data.get("b", []):
 		_build_progress[Vector2i(int(e[0]), int(e[1]))] = float(e[2])
+	if data.has("x"):
+		expedition.unpack_state(data.x)
 
 
 func _apply_snapshot(data: Dictionary) -> void:
@@ -329,6 +400,9 @@ func _apply_snapshot(data: Dictionary) -> void:
 		Game.packs[int(e[0])] = e[1]
 		if avatars.has(int(e[0])):
 			avatars[int(e[0])].set_pack(e[1])
+	expedition.apply_canisters(data.get("canisters", []))
+	if not data.get("results", {}).is_empty():
+		apply_results(data.results)
 	_refresh_hud()
 
 
@@ -343,6 +417,7 @@ func _apply_hit(msg: Array) -> void:
 	world.node_hit_fx(node_id)
 	var a: Avatar = avatars.get(pid)
 	var res: String = n.resource
+	Audio.play({ "wood": "chop", "stone": "mine", "scrap": "scrap" }.get(res, "chop"), -6.0 if pid != Net.my_id else 0.0)
 	if a:
 		a.face_towards(n.pos)
 		a.swing(res)
@@ -352,6 +427,7 @@ func _apply_hit(msg: Array) -> void:
 				a.set_pack(Game.packs.get(pid, []))
 				Fx.float_text(world, a.position + Vector3(0, 2.2, 0), "+1 " + info.name, info.color.lightened(0.3))
 			if pid == Net.my_id:
+				Audio.play("pickup", -4.0)
 				_refresh_hud())
 	if hp <= 0:
 		world.node_set_alive(node_id, false)
@@ -369,6 +445,7 @@ func _apply_deposit(msg: Array) -> void:
 		a.set_pack(msg[3])
 		Fx.fly_pickup(world, info.model, a.position + Vector3(0, 1.0, 0), _stockpile_anchor, func():
 			Fx.float_text(world, world.stockpile_pos + Vector3(0, 1.8, 0), "+1 " + info.name, info.color.lightened(0.3), 44)
+			Audio.play("deposit", -6.0)
 			hud.pulse_bank(res))
 	_refresh_hud()
 
@@ -378,6 +455,7 @@ func _apply_built(msg: Array) -> void:
 	Game.set_bank(msg[2])
 	_build_progress.erase(c)
 	world.build_tile(c)
+	Audio.play("build")
 	Fx.float_text(world, Hex.to_world(c, world.tiles[c].level) + Vector3(0, 1.5, 0), "Land raised!", Color(0.6, 1, 0.6), 64)
 	hud.toast("New land rose from the sea")
 	_refresh_hud()
@@ -388,6 +466,83 @@ func _apply_regrow(node_id: int) -> void:
 	n.alive = true
 	n.hp = n.max_hp
 	world.node_set_alive(node_id, true)
+
+
+func apply_caught(msg: Array) -> void:
+	var pid := int(msg[0])
+	var reason: String = msg[1]
+	var lost: Array = msg[2]
+	Game.packs[pid] = []
+	expedition.dead[pid] = Expedition.RESPAWN_TIME
+	var a: Avatar = avatars.get(pid)
+	if a:
+		a.set_pack([])
+		var liquid_col: Color = world.def.liquid_color
+		Fx.burst(world, a.position + Vector3(0, 0.5, 0), liquid_col.lightened(0.3), 30, 1.6)
+		var what := "the tide" if reason == "tide" else "lack of oxygen"
+		var name: String = Net.players.get(pid, "Player")
+		Fx.float_text(world, a.position + Vector3(0, 2.0, 0), "Lost %d items!" % lost.size() if lost.size() > 0 else "Caught!", Color(1, 0.5, 0.4), 60)
+		hud.toast("%s was caught by %s%s" % [name, what, (" and lost %d items" % lost.size()) if lost.size() > 0 else ""])
+	Audio.play("splash" if reason == "tide" else "caught")
+	if pid == Net.my_id:
+		hud.flash(Color(0.2, 0.5, 1.0, 0.5) if reason == "tide" else Color(0.8, 0.2, 0.2, 0.5))
+	_refresh_hud()
+
+
+func apply_respawn(msg: Array) -> void:
+	var pid := int(msg[0])
+	expedition.dead.erase(pid)
+	var p := _spawn_point(pid)
+	targets[pid] = p
+	var a: Avatar = avatars.get(pid)
+	if a:
+		a.position = p
+		Fx.burst(world, p + Vector3(0, 0.5, 0), Color(1, 0.9, 0.5), 16, 0.8)
+
+
+func apply_results(r: Dictionary) -> void:
+	var success: bool = r.get("success", false)
+	expedition.results = r
+	var end_phase := Expedition.Phase.LAUNCHED if success else Expedition.Phase.LOST
+	if expedition.phase != end_phase:
+		expedition.phase = end_phase
+		on_phase_changed(end_phase)
+	Game.set_bank(r.get("bank", {}))
+	for id in Game.packs:
+		Game.packs[id] = []
+	for id in avatars:
+		avatars[id].set_pack([])
+	if success:
+		world.play_launch()
+		Audio.play("launch")
+	else:
+		Audio.play("caught")
+	Audio.set_siren(false)
+	hud.show_results(r, Net.is_host)
+	_refresh_hud()
+
+
+func _apply_restart() -> void:
+	expedition.reset()
+	hud.hide_results()
+	for id in avatars:
+		var p := _spawn_point(id)
+		targets[id] = p
+		avatars[id].position = p
+	_refresh_hud()
+
+
+func on_phase_changed(p: int) -> void:
+	hud.set_phase(Expedition.PHASE_TEXT[p], p)
+	Audio.set_siren(p == Expedition.Phase.EVACUATE)
+	match p:
+		Expedition.Phase.EXPLORING:
+			hud.toast("Expedition started - the tide will rise")
+		Expedition.Phase.RISING:
+			hud.toast("The tide is rising!")
+			Audio.play("warn")
+		Expedition.Phase.EVACUATE:
+			hud.toast("EVACUATE - the pad route is about to flood!")
 
 
 # ============================================================== players
@@ -406,10 +561,24 @@ func _on_peer_left(id: int, player_name: String) -> void:
 		avatars.erase(id)
 	targets.erase(id)
 	_inputs.erase(id)
+	expedition.health.erase(id)
+	expedition.dead.erase(id)
+	expedition.holding.erase(id)
 	# Their backpack is lost with them; the shared bank is safe.
 	Game.packs.erase(id)
 	hud.toast("%s left - the room stays open for them" % player_name)
 	_refresh_hud()
+
+
+func _spawn_point(id: int) -> Vector3:
+	var ids := Net.players.keys()
+	ids.sort()
+	var index := maxi(0, ids.find(id))
+	var around := Hex.neighbors(world.pad_cell)
+	var c: Vector2i = around[(4 + index * 2) % around.size()]
+	if world.walk_level(c) < 0:
+		c = world.pad_cell
+	return world.cell_center(c)
 
 
 func _ensure_avatar(id: int) -> void:
@@ -422,11 +591,7 @@ func _ensure_avatar(id: int) -> void:
 	a.name = "Player%d" % id
 	world.add_child(a)
 	a.setup(id, Net.players.get(id, "Player"), index, id == Net.my_id)
-	var spawn_cells := Hex.neighbors(world.base_cell)
-	var c: Vector2i = spawn_cells[(index * 3) % spawn_cells.size()]
-	if world.walk_level(c) < 0:
-		c = world.base_cell
-	a.position = world.cell_center(c)
+	a.position = _spawn_point(id)
 	avatars[id] = a
 	if Net.is_host:
 		targets[id] = a.position
@@ -448,23 +613,62 @@ func _update_ghosts() -> void:
 			world.set_ghost_state(c, Game.can_afford(t.cost), _build_progress.get(c, 0.0))
 
 
+func _update_expedition_hud() -> void:
+	var e := expedition
+	hud.set_oxygen(e.oxygen)
+	var my_cell_level := -1
+	var me: Avatar = avatars.get(Net.my_id)
+	if me:
+		var t = world.tiles.get(world.cell_at(me.position))
+		my_cell_level = t.level if t else -1
+	hud.set_tide(world.liquid_level, world.pad_level(), my_cell_level, e.time_left() if e.is_running() else (-2.0 if e.is_over() else -1.0))
+	hud.set_health(e.health.get(Net.my_id, 100.0), e.dead.get(Net.my_id, -1.0) if e.is_dead(Net.my_id) else -1.0)
+	var danger := 0.0
+	if e.phase == Expedition.Phase.EVACUATE:
+		danger = 1.0
+	elif e.is_running() and me and world.liquid_level > my_cell_level - 1.0 and my_cell_level >= 0:
+		danger = 0.5    # water is one level below your feet
+	hud.set_danger(danger)
+	(world.liquid.material_override as ShaderMaterial).set_shader_parameter("danger", danger)
+	var suffocating := e.oxygen <= 0.0 and e.is_running()
+	if suffocating and not _was_suffocating:
+		hud.toast("Shared oxygen is EMPTY - suits are failing! Back to the pad")
+		Audio.play("error")
+	_was_suffocating = suffocating
+	hud.update_hint(_hint_text())
+	# Launch prompt.
+	var on_pad := 0
+	for id in avatars:
+		if not e.is_dead(id) and world.on_pad(avatars[id].position):
+			on_pad += 1
+	if e.is_running() and me and world.on_pad(me.position):
+		hud.set_launch("Hold E to launch  (%d/%d crew on the pad)" % [on_pad, avatars.size()], e.launch_progress)
+	else:
+		hud.set_launch("", 0.0)
+
+
 func _hint_text() -> String:
 	var me: Avatar = avatars.get(Net.my_id)
 	if me == null:
 		return ""
+	var e := expedition
+	if e.is_dead(Net.my_id):
+		return "Respawning at the ship..."
 	var pack: Array = Game.packs.get(Net.my_id, [])
-	if _flat_dist(me.position, world.stockpile_pos) < DEPOSIT_RANGE:
-		return "Unloading into the shared bank..." if pack.size() > 0 else "Stockpile: bring materials here"
+	if flat_dist(me.position, world.stockpile_pos) < DEPOSIT_RANGE:
+		return "Unloading into the shared bank..." if pack.size() > 0 else "Stockpile: unload here to bank materials safely"
 	for c in world.expansion_cells:
 		var t: Dictionary = world.tiles[c]
-		if not t.built and _flat_dist(me.position, Hex.to_world(c)) < BUILD_RANGE + 0.3:
+		if not t.built and not world.is_flooded(c) and flat_dist(me.position, Hex.to_world(c)) < BUILD_RANGE + 0.3:
 			if Game.can_afford(t.cost):
 				return "Stand still to raise this land (%s)" % PlanetWorld.cost_text(t.cost).trim_prefix("Build: ")
 			return "Not enough in the bank: %s" % PlanetWorld.cost_text(t.cost).trim_prefix("Build: ")
 	if pack.size() >= Game.pack_capacity:
-		return "Backpack full! Carry it to the Stockpile"
+		return "Backpack full! Bank it at the Stockpile or launch"
+	if e.phase == Expedition.Phase.LANDED and world.on_pad(me.position):
+		return "Gold rings = rich nodes on low ground. Grab O2 canisters to refill the shared tank"
 	return ""
 
 
-static func _flat_dist(a: Vector3, b: Vector3) -> float:
+static func flat_dist(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()

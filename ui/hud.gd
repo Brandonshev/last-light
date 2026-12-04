@@ -1,12 +1,20 @@
 class_name Hud
 extends CanvasLayer
-## In-game HUD: shared bank (top-left), backpack (bottom-centre), context hint,
-## room info (top-right) and toasts. Version label is drawn globally by Game.
+## In-game HUD:
+##   top-centre  SHARED OXYGEN bar + expedition phase banner
+##   top-left    shared bank
+##   right       tide gauge (liquid vs. pad height, countdown)
+##   bottom      hint, launch prompt, suit health, backpack
+##   overlays    danger tint, damage flash, results panel
+## Version label is drawn globally by Game.
+
+signal next_pressed
+signal menu_pressed
 
 const FONT := "res://assets/kenney/fonts/Kenney Future.ttf"
 
-var _bank_rows := {}         ## resource -> Label
-var _bank_icons := {}        ## resource -> ColorRect
+var _bank_rows := {}
+var _bank_icons := {}
 var _pack_label: Label
 var _pack_slots: HBoxContainer
 var _hint: Label
@@ -14,18 +22,72 @@ var _room: Label
 var _toast: Label
 var _toast_t := 0.0
 var _font: Font
+var _o2_fill: ColorRect
+var _o2_label: Label
+var _o2_back: ColorRect
+var _phase: Label
+var _tide_fill: ColorRect
+var _tide_pad_mark: ColorRect
+var _tide_you_mark: ColorRect
+var _tide_label: Label
+var _tide_back: ColorRect
+var _health_fill: ColorRect
+var _health_label: Label
+var _launch_box: VBoxContainer
+var _launch_label: Label
+var _launch_fill: ColorRect
+var _danger: ColorRect
+var _flash: ColorRect
+var _results: PanelContainer
+var _results_body: VBoxContainer
+var _danger_level := 0.0
+var _t := 0.0
+
+const O2_W := 420.0
+const TIDE_H := 260.0
 
 
 func _ready() -> void:
 	layer = 10
 	if ResourceLoader.exists(FONT):
 		_font = load(FONT)
-	# --- shared bank ---
-	var bank := _panel(Vector2(16, 14))
+	# --- overlays (bottom-most) ---
+	_danger = ColorRect.new()
+	_danger.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_danger.color = Color(1, 0.1, 0.05, 0.0)
+	_danger.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_danger)
+	_flash = ColorRect.new()
+	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_flash.color = Color(0, 0, 0, 0)
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_flash)
+	_build_bank()
+	_build_oxygen()
+	_build_tide()
+	_build_bottom()
+	# --- room info ---
+	_room = _label("", 13, Color(0.8, 0.85, 1, 0.8))
+	_room.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 14)
+	_room.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_room.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	add_child(_room)
+	# --- toast ---
+	_toast = _label("", 22, Color(1, 1, 1))
+	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 118)
+	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(_toast)
+	_build_results()
+
+
+func _build_bank() -> void:
+	var bank := _panel()
+	bank.position = Vector2(16, 14)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 4)
 	bank.add_child(vb)
-	vb.add_child(_label("SHARED BANK", 15, Color(1, 0.85, 0.45)))
+	vb.add_child(_label("SHARED BANK", 14, Color(1, 0.85, 0.45)))
 	for res in Planets.RESOURCES:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
@@ -39,47 +101,171 @@ func _ready() -> void:
 		vb.add_child(row)
 		_bank_rows[res] = l
 		_bank_icons[res] = icon
-	# --- backpack ---
+
+
+func _build_oxygen() -> void:
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 12)
+	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	box.add_theme_constant_override("separation", 4)
+	add_child(box)
+	var panel := _panel(false)
+	box.add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	panel.add_child(vb)
+	_o2_label = _label("SHARED OXYGEN  100%", 14, Color(0.6, 0.95, 1.0))
+	_o2_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(_o2_label)
+	_o2_back = ColorRect.new()
+	_o2_back.custom_minimum_size = Vector2(O2_W, 22)
+	_o2_back.color = Color(0.1, 0.15, 0.25, 0.9)
+	vb.add_child(_o2_back)
+	_o2_fill = ColorRect.new()
+	_o2_fill.size = Vector2(O2_W, 22)
+	_o2_fill.color = Color(0.3, 0.85, 1.0)
+	_o2_back.add_child(_o2_fill)
+	for i in range(1, 4):   # quarter ticks
+		var tick := ColorRect.new()
+		tick.color = Color(0, 0, 0, 0.35)
+		tick.size = Vector2(2, 22)
+		tick.position = Vector2(O2_W * i / 4.0, 0)
+		_o2_back.add_child(tick)
+	_phase = _label("", 18, Color(1, 1, 1))
+	_phase.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_phase)
+
+
+func _build_tide() -> void:
+	var panel := _panel()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	panel.add_child(vb)
+	var title := _label("TIDE", 14, Color(0.6, 0.85, 1.0))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(title)
+	_tide_back = ColorRect.new()
+	_tide_back.custom_minimum_size = Vector2(46, TIDE_H)
+	_tide_back.color = Color(0.1, 0.12, 0.2, 0.9)
+	_tide_back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vb.add_child(_tide_back)
+	_tide_fill = ColorRect.new()
+	_tide_fill.color = Color(0.2, 0.55, 0.9)
+	_tide_back.add_child(_tide_fill)
+	_tide_pad_mark = ColorRect.new()
+	_tide_pad_mark.color = Color(1, 0.8, 0.2)
+	_tide_pad_mark.size = Vector2(46, 4)
+	_tide_back.add_child(_tide_pad_mark)
+	var pad_tag := _label("PAD", 11, Color(1, 0.8, 0.2))
+	pad_tag.position = Vector2(-34, -8)
+	_tide_pad_mark.add_child(pad_tag)
+	_tide_you_mark = ColorRect.new()
+	_tide_you_mark.color = Color(1, 1, 1)
+	_tide_you_mark.size = Vector2(46, 3)
+	_tide_back.add_child(_tide_you_mark)
+	var you_tag := _label("YOU", 11, Color(1, 1, 1))
+	you_tag.position = Vector2(-34, -8)
+	_tide_you_mark.add_child(you_tag)
+	_tide_label = _label("", 13, Color(1, 1, 1))
+	_tide_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_tide_label.custom_minimum_size = Vector2(96, 0)
+	vb.add_child(_tide_label)
+
+
+func _build_bottom() -> void:
 	var bottom := VBoxContainer.new()
-	bottom.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 18)
+	bottom.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 	bottom.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	bottom.alignment = BoxContainer.ALIGNMENT_END
 	bottom.add_theme_constant_override("separation", 6)
 	add_child(bottom)
-	_hint = _label("", 18, Color(1, 1, 0.85))
+	_launch_box = VBoxContainer.new()
+	_launch_box.visible = false
+	_launch_box.add_theme_constant_override("separation", 4)
+	bottom.add_child(_launch_box)
+	_launch_label = _label("", 22, Color(1, 0.9, 0.4))
+	_launch_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_launch_box.add_child(_launch_label)
+	var lb := ColorRect.new()
+	lb.custom_minimum_size = Vector2(300, 10)
+	lb.color = Color(0, 0, 0, 0.5)
+	lb.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_launch_box.add_child(lb)
+	_launch_fill = ColorRect.new()
+	_launch_fill.color = Color(1, 0.8, 0.2)
+	_launch_fill.size = Vector2(0, 10)
+	lb.add_child(_launch_fill)
+	_hint = _label("", 17, Color(1, 1, 0.85))
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bottom.add_child(_hint)
-	var pack_panel := PanelContainer.new()
-	pack_panel.add_theme_stylebox_override("panel", _box())
-	pack_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	bottom.add_child(pack_panel)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	bottom.add_child(row)
+	# Suit health
+	var hp_panel := _panel(false)
+	row.add_child(hp_panel)
+	var hpv := HBoxContainer.new()
+	hpv.add_theme_constant_override("separation", 8)
+	hp_panel.add_child(hpv)
+	_health_label = _label("SUIT", 14)
+	hpv.add_child(_health_label)
+	var hb := ColorRect.new()
+	hb.custom_minimum_size = Vector2(110, 14)
+	hb.color = Color(0.2, 0.05, 0.05, 0.9)
+	hb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hpv.add_child(hb)
+	_health_fill = ColorRect.new()
+	_health_fill.color = Color(0.4, 1.0, 0.5)
+	_health_fill.size = Vector2(110, 14)
+	hb.add_child(_health_fill)
+	# Backpack
+	var pack_panel := _panel(false)
+	row.add_child(pack_panel)
 	var pv := HBoxContainer.new()
 	pv.add_theme_constant_override("separation", 10)
 	pack_panel.add_child(pv)
-	_pack_label = _label("Backpack 0/8", 16)
+	_pack_label = _label("Backpack 0/8", 14)
 	pv.add_child(_pack_label)
 	_pack_slots = HBoxContainer.new()
 	_pack_slots.add_theme_constant_override("separation", 3)
 	pv.add_child(_pack_slots)
-	# --- room info ---
-	_room = _label("", 15, Color(0.8, 0.85, 1, 0.85))
-	_room.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
-	_room.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_room.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	add_child(_room)
-	# --- toast ---
-	_toast = _label("", 24, Color(1, 1, 1))
-	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 70)
-	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	add_child(_toast)
 
+
+func _build_results() -> void:
+	_results = PanelContainer.new()
+	_results.visible = false
+	_results.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	_results.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_results.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var sb := _box()
+	sb.bg_color = Color(0.05, 0.04, 0.12, 0.92)
+	sb.content_margin_left = 34
+	sb.content_margin_right = 34
+	sb.content_margin_top = 24
+	sb.content_margin_bottom = 24
+	_results.add_theme_stylebox_override("panel", sb)
+	add_child(_results)
+	_results_body = VBoxContainer.new()
+	_results_body.add_theme_constant_override("separation", 10)
+	_results_body.custom_minimum_size = Vector2(420, 0)
+	_results.add_child(_results_body)
+
+
+# ============================================================== updates
 
 func _process(delta: float) -> void:
+	_t += delta
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
+	_danger.color.a = _danger_level * (0.10 + 0.08 * sin(_t * 6.0))
+	if _flash.color.a > 0.0:
+		_flash.color.a = maxf(0.0, _flash.color.a - delta * 0.8)
 
 
 func set_bank(bank: Dictionary) -> void:
@@ -107,8 +293,65 @@ func set_pack(items: Array, capacity: int) -> void:
 		_pack_slots.add_child(slot)
 
 
+func set_oxygen(pct: float) -> void:
+	_o2_fill.size.x = O2_W * clampf(pct / 100.0, 0.0, 1.0)
+	var low := pct < 25.0
+	_o2_fill.color = Color(1.0, 0.35, 0.3) if low else Color(0.3, 0.85, 1.0).lerp(Color(1.0, 0.85, 0.3), clampf((50.0 - pct) / 25.0, 0.0, 1.0))
+	if low and pct > 0.0:
+		_o2_fill.modulate.a = 0.6 + 0.4 * sin(_t * 10.0)
+	else:
+		_o2_fill.modulate.a = 1.0
+	_o2_label.text = "SHARED OXYGEN  %d%%" % roundi(pct) if pct > 0.0 else "SHARED OXYGEN EMPTY - SUITS FAILING"
+
+
+func set_phase(text: String, phase: int) -> void:
+	_phase.text = text
+	var colors := [Color(0.85, 0.9, 1.0), Color(0.7, 1.0, 0.7), Color(1.0, 0.85, 0.4), Color(1.0, 0.4, 0.3), Color(0.6, 1.0, 0.6), Color(1.0, 0.4, 0.3)]
+	_phase.add_theme_color_override("font_color", colors[phase])
+	_phase.scale = Vector2.ONE
+
+
+## level/pad_level are in terrain levels; seconds_left -1 = not started, -2 = run over.
+func set_tide(level: float, pad_level: int, you_level: int, seconds_left: float) -> void:
+	var top := float(pad_level) + 1.0
+	var frac := clampf(level / top, 0.0, 1.0)
+	_tide_fill.size = Vector2(46, TIDE_H * frac)
+	_tide_fill.position = Vector2(0, TIDE_H * (1.0 - frac))
+	_tide_pad_mark.position.y = TIDE_H * (1.0 - pad_level / top) - 2
+	_tide_you_mark.visible = you_level >= 0
+	_tide_you_mark.position.y = TIDE_H * (1.0 - clampf(you_level / top, 0.0, 1.0)) - 1
+	var danger := level > pad_level - 1.3
+	_tide_fill.color = Color(0.9, 0.3, 0.25) if danger else Color(0.2, 0.55, 0.9)
+	if seconds_left >= 0.0:
+		_tide_label.text = "Pad floods\nin %d:%02d" % [int(seconds_left) / 60, int(seconds_left) % 60]
+		_tide_label.add_theme_color_override("font_color", Color(1, 0.45, 0.35) if seconds_left < 30.0 else Color.WHITE)
+	else:
+		_tide_label.text = "Run over" if seconds_left < -1.5 else "Calm"
+		_tide_label.add_theme_color_override("font_color", Color.WHITE)
+
+
+func set_health(hp: float, respawn_in: float) -> void:
+	_health_fill.size.x = 110.0 * clampf(hp / 100.0, 0.0, 1.0)
+	_health_fill.color = Color(0.4, 1.0, 0.5) if hp > 40.0 else Color(1.0, 0.4, 0.3)
+	_health_label.text = "SUIT" if respawn_in < 0.0 else "RESPAWN %d" % ceili(respawn_in)
+
+
+func set_danger(level: float) -> void:
+	_danger_level = level
+
+
+func flash(c: Color) -> void:
+	_flash.color = c
+
+
+func set_launch(text: String, progress: float) -> void:
+	_launch_box.visible = text != ""
+	_launch_label.text = text
+	_launch_fill.size.x = 300.0 * clampf(progress, 0.0, 1.0)
+
+
 func set_room(code: String, crew: int) -> void:
-	_room.text = "Room %s  ·  Crew %d\nWASD to move · Esc to leave" % [code if code != "" else "LAN", crew]
+	_room.text = "Room %s  ·  Crew %d\nWASD move · E launch · Esc leave" % [code if code != "" else "LAN", crew]
 
 
 func update_hint(text: String) -> void:
@@ -121,11 +364,74 @@ func toast(text: String) -> void:
 	_toast_t = 3.0
 
 
-func _panel(pos: Vector2) -> PanelContainer:
+func show_results(r: Dictionary, is_host: bool) -> void:
+	for c in _results_body.get_children():
+		c.queue_free()
+	var success: bool = r.get("success", false)
+	var title := _label("EXPEDITION SUCCESS" if success else "THE PAD FLOODED", 30, Color(0.6, 1.0, 0.6) if success else Color(1.0, 0.45, 0.35))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if _font:
+		title.add_theme_font_override("font", _font)
+	_results_body.add_child(title)
+	var sub := _label("%s  ·  survived %d:%02d" % [r.get("planet", ""), int(r.get("time", 0)) / 60, int(r.get("time", 0)) % 60], 16, Color(0.8, 0.85, 1.0))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_results_body.add_child(sub)
+	_results_body.add_child(_result_line("Banked", r.get("collected", {}), Color(0.6, 1.0, 0.6)))
+	_results_body.add_child(_result_line("Lost", r.get("lost", {}), Color(1.0, 0.55, 0.45)))
+	var note := _label("Banked materials are always safe." if success else "Everything you were carrying sank. Your bank is safe.", 15, Color(1, 1, 0.85))
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_results_body.add_child(note)
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 12)
+	_results_body.add_child(buttons)
+	if is_host:
+		var next := Button.new()
+		next.text = "Next expedition"
+		next.custom_minimum_size = Vector2(200, 44)
+		next.add_theme_font_size_override("font_size", 18)
+		next.pressed.connect(func(): next_pressed.emit())
+		buttons.add_child(next)
+		next.grab_focus.call_deferred()
+	else:
+		buttons.add_child(_label("Waiting for the host to continue...", 15, Color(0.8, 0.85, 1.0)))
+	_results.visible = true
+	_results.scale = Vector2.ONE * 0.85
+	_results.pivot_offset = _results.size / 2
+	_results.create_tween().tween_property(_results, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK)
+
+
+func hide_results() -> void:
+	_results.visible = false
+
+
+func _result_line(title: String, items: Dictionary, color: Color) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.add_child(_label(title, 18, color))
+	var total := 0
+	for r in Planets.RESOURCES:
+		var n := int(items.get(r, 0))
+		total += n
+		if n > 0:
+			var icon := ColorRect.new()
+			icon.custom_minimum_size = Vector2(14, 14)
+			icon.color = Planets.RESOURCES[r].color
+			icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			row.add_child(icon)
+			row.add_child(_label("%d %s" % [n, Planets.RESOURCES[r].name], 17))
+	if total == 0:
+		row.add_child(_label("nothing", 17, Color(1, 1, 1, 0.5)))
+	return row
+
+
+# ============================================================== helpers
+
+func _panel(add := true) -> PanelContainer:
 	var p := PanelContainer.new()
-	p.position = pos
 	p.add_theme_stylebox_override("panel", _box())
-	add_child(p)
+	if add:
+		add_child(p)
 	return p
 
 
@@ -133,10 +439,10 @@ func _box() -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.06, 0.05, 0.14, 0.72)
 	sb.set_corner_radius_all(10)
-	sb.content_margin_left = 14
-	sb.content_margin_right = 14
-	sb.content_margin_top = 10
-	sb.content_margin_bottom = 10
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
 	sb.border_color = Color(1, 0.8, 0.45, 0.35)
 	sb.set_border_width_all(2)
 	return sb
@@ -149,6 +455,6 @@ func _label(text: String, size: int, color := Color.WHITE) -> Label:
 	l.add_theme_color_override("font_color", color)
 	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
 	l.add_theme_constant_override("outline_size", 4)
-	if _font and size <= 16:
+	if _font and size <= 14:
 		l.add_theme_font_override("font", _font)
 	return l

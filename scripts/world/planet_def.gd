@@ -34,6 +34,16 @@ var liquid_emission := 0.0
 var liquid_start_level := 0.5    ## in terrain levels
 var hazard_type := "none"        ## none | geysers | cracking_ice | spores
 
+# --- expedition tuning ----------------------------------------------------------
+var tide_duration := 150.0       ## seconds from leaving the pad until the pad floods
+var tide_power := 2.2            ## >1 = slow start, fast finish
+var calm_fraction := 0.25        ## first part of the run reads as "Exploring"
+var o2_drain := 0.3              ## shared tank % per second, per player off the pad
+var o2_harvest := 0.25           ## extra % per second while swinging a tool
+var o2_canisters := 4            ## pickups spawned per expedition
+var rich_level := 2              ## nodes at or below this level are rich...
+var rich_bonus := 2              ## ...and hold this many extra resources
+
 # --- resources -----------------------------------------------------------------
 ## type -> {resource, hp, regrow, models[], height, bands:[min,max level], count, color}
 var node_types := {}

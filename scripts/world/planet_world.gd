@@ -21,6 +21,9 @@ var pad_cell := Vector2i.ZERO
 var stockpile_pos := Vector3.ZERO
 var liquid_level := 0.5          ## in terrain levels
 var liquid: MeshInstance3D
+var ship: Node3D
+var ship_height := 3.0
+var pad_ring: MeshInstance3D
 
 var _tile_mat: StandardMaterial3D
 var _ghost_mat: StandardMaterial3D
@@ -48,17 +51,38 @@ func cell_at(p: Vector3) -> Vector2i:
 	return Hex.from_world(Vector3(p.x, 0, p.z))
 
 
-## Level of a walkable tile, or -1 if water / locked / outside.
+## Level of a walkable tile, or -1 if flooded / locked / outside.
 func walk_level(c: Vector2i) -> int:
 	var t = tiles.get(c)
-	if t == null or not t.built:
+	if t == null or not t.built or is_flooded(c):
 		return -1
 	return t.level
 
 
+## Tide covers a tile once the liquid reaches its top.
+func is_flooded(c: Vector2i) -> bool:
+	var t = tiles.get(c)
+	return t != null and liquid_level > t.level - 0.12
+
+
 func surface_y(p: Vector3) -> float:
-	var lvl := walk_level(cell_at(p))
-	return lvl * Hex.LEVEL_H if lvl >= 0 else 0.0
+	var t = tiles.get(cell_at(p))
+	return t.level * Hex.LEVEL_H if t != null and t.built else liquid_level * Hex.LEVEL_H
+
+
+## On the ship pad plateau (pad tile + its neighbours): safe, refills oxygen.
+func on_pad(p: Vector3) -> bool:
+	return Hex.distance(cell_at(p), pad_cell) <= 1
+
+
+func pad_level() -> int:
+	return tiles[pad_cell].level
+
+
+func set_liquid_level(l: float) -> void:
+	liquid_level = l
+	if liquid:
+		liquid.position.y = l * Hex.LEVEL_H
 
 
 ## Moves from `p` by `step` (xz), refusing water, locked tiles and tall cliffs.
@@ -167,13 +191,21 @@ func _generate_terrain() -> void:
 		var hill := maxf(0.0, hills.get_noise_2d(c.x * 2.0, c.y * 2.0) + 0.15) * 4.0
 		var rocky: bool = coast_dist[c] == 0 and shape.get_noise_2d(c.x * 5.0, c.y * 5.0) > 0.45
 		levels[c] = clampi(1 + int(coast_dist[c]) + roundi(hill) + (1 if rocky else 0), 1, def.max_level)
-	# Flat base area, at least base_level so home is safe from early tides.
-	base_cell = Vector2i.ZERO
-	var base_h := maxi(def.base_level, levels[base_cell])
-	levels[base_cell] = base_h
+	# Safe high-ground plateau: ship pad in the middle, camp around it.
+	# Pick the highest spot near the centre and flatten it and its neighbours.
+	var best_h := -1
+	for c in keep:
+		if Hex.distance(c, Vector2i.ZERO) <= 1 and levels[c] > best_h:
+			best_h = levels[c]
+			base_cell = c
+	pad_cell = base_cell
+	var plateau := [base_cell]
 	for nb in Hex.neighbors(base_cell):
 		if keep.has(nb):
-			levels[nb] = base_h
+			plateau.append(nb)
+	var base_h := maxi(def.base_level, best_h)
+	for c in plateau:
+		levels[c] = base_h
 	# Neighbours may differ by up to two levels (cliffs)...
 	var changed := true
 	while changed:
@@ -186,6 +218,11 @@ func _generate_terrain() -> void:
 			if lowest < 99 and levels[c] > lowest + 2:
 				levels[c] = lowest + 2
 				changed = true
+	var plateau_h := 99
+	for c in plateau:
+		plateau_h = mini(plateau_h, levels[c])
+	for c in plateau:
+		levels[c] = plateau_h
 	# ...but every tile must be reachable on foot from base AND able to walk back
 	# (step up 1, down 2) - nobody may get stranded when the tide comes.
 	# Lower tiles you can't reach, raise tiles you can't leave.
@@ -201,15 +238,6 @@ func _generate_terrain() -> void:
 				levels[c] = mini(def.max_level, levels[c] + 1)
 	for c in keep:
 		tiles[c] = { "level": levels[c], "built": true, "cost": {}, "mesh": null, "ghost": null }
-	# Landing pad on the highest ground away from base.
-	var best := -1
-	for c in keep:
-		if Hex.distance(c, base_cell) < 2:
-			continue
-		var score: int = levels[c] * 10 - Hex.distance(c, base_cell)
-		if score > best:
-			best = score
-			pad_cell = c
 
 
 ## Flood from base over walkable steps. reverse=true answers "who can walk TO base".
@@ -296,8 +324,11 @@ func _place_nodes() -> void:
 
 func _add_node(type: String, c: Vector2i, locked: bool) -> void:
 	var spec: Dictionary = def.node_types[type]
-	nodes.append({ "id": nodes.size(), "type": type, "resource": spec.resource, "cell": c,
-		"hp": spec.hp, "max_hp": spec.hp, "alive": true, "locked": locked, "regrow": spec.regrow,
+	# Greed is risky: nodes on low ground (first to flood) hold the most.
+	var rich: bool = tiles[c].level <= def.rich_level
+	var hp: int = spec.hp + (def.rich_bonus if rich else 0)
+	nodes.append({ "id": nodes.size(), "type": type, "resource": spec.resource, "cell": c, "rich": rich,
+		"hp": hp, "max_hp": hp, "alive": true, "locked": locked, "regrow": spec.regrow,
 		"pos": Vector3.ZERO, "node": null, "model_index": _rng.randi_range(0, spec.models.size() - 1),
 		"yaw": _rng.randf_range(0, TAU) })
 
@@ -470,6 +501,23 @@ func _make_node_visual(n: Dictionary) -> void:
 	model.name = "Model"
 	model.rotation.y = n.yaw
 	holder.add_child(model)
+	if n.rich:
+		# Gold sparkle ring: "worth the risk".
+		var glow := MeshInstance3D.new()
+		var tor := TorusMesh.new()
+		tor.inner_radius = 0.5
+		tor.outer_radius = 0.58
+		glow.mesh = tor
+		glow.scale = Vector3(1, 0.2, 1)
+		glow.position.y = 0.05
+		var gm := StandardMaterial3D.new()
+		gm.albedo_color = Color(1, 0.85, 0.3)
+		gm.emission_enabled = true
+		gm.emission = Color(1, 0.75, 0.2)
+		gm.emission_energy_multiplier = 2.0
+		gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		glow.material_override = gm
+		model.add_child(glow)
 	holder.visible = n.alive and not n.locked
 	add_child(holder)
 	n.node = holder
@@ -502,35 +550,45 @@ func node_set_alive(id: int, alive: bool, animate := true) -> void:
 
 
 func _build_landmarks() -> void:
-	var base := cell_center(base_cell)
-	# Stockpile: where backpacks are emptied into the shared bank.
-	var chest := Models.spawn(SURVIVAL + "chest.glb", 0.9)
-	chest.position = base + Vector3(0.0, 0, 0.0)
-	add_child(chest)
-	stockpile_pos = base
-	var tag := Label3D.new()
-	tag.text = "Stockpile"
-	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	tag.position = base + Vector3(0, 1.6, 0)
-	tag.font_size = 36
-	tag.pixel_size = 0.01
-	tag.outline_size = 10
-	tag.modulate = Color(1, 0.9, 0.6)
-	add_child(tag)
-	# Camp around it.
-	var around := Hex.neighbors(base_cell)
-	var props := [[SURVIVAL + "tent-canvas.glb", 1.5], [SURVIVAL + "workbench.glb", 0.9], [SURVIVAL + "campfire-pit.glb", 0.5], [SURVIVAL + "box-large.glb", 0.7]]
-	for i in props.size():
-		var c: Vector2i = around[(i * 2 + 1) % around.size()]
-		if walk_level(c) < 0:
-			continue
-		var p := Models.spawn(props[i][0], props[i][1])
-		p.position = cell_center(c) * Vector3(1, 1, 1) + (cell_center(c) - base).normalized() * 0.35 * Vector3(1, 0, 1)
-		p.look_at_from_position(p.position, Vector3(base.x, p.position.y, base.z))
-		add_child(p)
-	# The broken ship on the high landing pad.
 	var pad := cell_center(pad_cell)
-	var ship := Node3D.new()
+	# Landing pad: metal disc with a glowing safety ring on the high plateau.
+	var disc := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.85
+	cyl.bottom_radius = 0.9
+	cyl.height = 0.08
+	cyl.radial_segments = 6
+	disc.mesh = cyl
+	var dm := StandardMaterial3D.new()
+	dm.albedo_color = Color(0.42, 0.45, 0.5)
+	dm.metallic = 0.6
+	dm.roughness = 0.4
+	disc.material_override = dm
+	disc.position = pad + Vector3(0, 0.04, 0)
+	disc.rotation.y = deg_to_rad(30)
+	add_child(disc)
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 2.35
+	torus.outer_radius = 2.5
+	torus.rings = 6
+	torus.ring_segments = 4
+	ring.mesh = torus
+	var rm := StandardMaterial3D.new()
+	rm.albedo_color = Color(1.0, 0.8, 0.2)
+	rm.emission_enabled = true
+	rm.emission = Color(1.0, 0.7, 0.15)
+	rm.emission_energy_multiplier = 1.5
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring.material_override = rm
+	ring.scale = Vector3(1, 0.15, 1)
+	ring.rotation.y = deg_to_rad(30)
+	ring.position = pad + Vector3(0, 0.06, 0)
+	ring.name = "PadRing"
+	add_child(ring)
+	pad_ring = ring
+	# The ship (damaged nose cone until it is repaired).
+	ship = Node3D.new()
 	ship.name = "Ship"
 	ship.position = pad
 	var y := 0.0
@@ -539,20 +597,64 @@ func _build_landmarks() -> void:
 		m.position.y = y
 		y += Models.fitted_height(part, 1.3) * 0.97
 		ship.add_child(m)
-	var top := Models.spawn(SPACE + "rocket_topA.glb", 0.9)   # nose cone knocked off
-	top.position = Vector3(0.75, 0.0, 0.4)
-	top.rotation = Vector3(0.0, 0.6, 1.45)
-	ship.add_child(top)
+	ship_height = y
 	add_child(ship)
-	var stag := Label3D.new()
-	stag.text = "Ship (damaged)"
-	stag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	stag.position = pad + Vector3(0, y + 0.8, 0)
-	stag.font_size = 36
-	stag.pixel_size = 0.01
-	stag.outline_size = 10
-	stag.modulate = Color(0.7, 0.9, 1)
-	add_child(stag)
+	var top := Models.spawn(SPACE + "rocket_topA.glb", 0.9)   # nose cone knocked off
+	top.position = pad + Vector3(1.1, 0.0, 0.5)
+	top.rotation = Vector3(0.0, 0.6, 1.45)
+	add_child(top)
+	# Camp on the plateau: stockpile (Earth's safe bank) + props.
+	var around := Hex.neighbors(pad_cell)
+	var spot: Vector2i = around[1]
+	stockpile_pos = cell_center(spot)
+	var chest := Models.spawn(SURVIVAL + "chest.glb", 0.9)
+	chest.position = stockpile_pos
+	chest.look_at_from_position(chest.position, Vector3(pad.x, chest.position.y, pad.z))
+	add_child(chest)
+	var tag := Label3D.new()
+	tag.text = "Stockpile"
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.position = stockpile_pos + Vector3(0, 1.4, 0)
+	tag.font_size = 32
+	tag.pixel_size = 0.01
+	tag.outline_size = 10
+	tag.modulate = Color(1, 0.9, 0.6)
+	add_child(tag)
+	var props := [[SURVIVAL + "tent-canvas.glb", 1.3], [SURVIVAL + "workbench.glb", 0.8], [SURVIVAL + "campfire-pit.glb", 0.45]]
+	for i in props.size():
+		var c: Vector2i = around[(3 + i * 1) % around.size()]
+		if not tiles.has(c):
+			continue
+		var p := Models.spawn(props[i][0], props[i][1])
+		var outward := (cell_center(c) - pad) * Vector3(1, 0, 1)
+		p.position = cell_center(c) + outward.normalized() * 0.4
+		p.look_at_from_position(p.position, Vector3(pad.x, p.position.y, pad.z))
+		add_child(p)
+
+
+## Ship launch animation (also used for "lift off" on Earth).
+func play_launch() -> void:
+	if ship == null:
+		return
+	var start := ship.position
+	var tw := create_tween()
+	tw.tween_property(ship, "position:y", start.y + 0.3, 0.4).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(ship, "position:y", start.y + 30.0, 1.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_interval(1.5)
+	tw.tween_callback(func(): ship.position = start + Vector3(0, 12, 0))
+	tw.tween_property(ship, "position", start, 1.4).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	for i in 6:
+		get_tree().create_timer(0.15 * i).timeout.connect(func():
+			Fx.burst(self, ship.position + Vector3(0, 0.2, 0), Color(1, 0.6, 0.2), 14, 1.2))
+
+
+## Fresh expedition: every node regrows.
+func reset_nodes() -> void:
+	for n in nodes:
+		n.hp = n.max_hp
+		n.erase("regrow_at")
+		if not n.alive:
+			node_set_alive(n.id, true)
 
 
 func _build_decorations() -> void:

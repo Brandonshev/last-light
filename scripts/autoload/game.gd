@@ -2,7 +2,7 @@ extends Node
 ## Global game state. Single source of truth for the build version.
 ## The host's copy of bank/packs is authoritative; clients mirror it.
 
-const VERSION := "v0.3.0"
+const VERSION := "v0.4.0"
 const MENU_SCENE := "res://ui/main_menu.tscn"
 const PLANET_SCENE := "res://scenes/planet.tscn"
 
@@ -12,6 +12,7 @@ var menu_message := ""
 var session_started := false
 ## Set by tests/autotest.gd to drive movement without a keyboard.
 var debug_input = null
+var debug_hold := false
 
 ## The SHARED bank both players contribute to and spend from.
 var bank := {}
@@ -70,6 +71,8 @@ func return_to_menu(message := "") -> void:
 	menu_message = message
 	session_started = false
 	debug_input = null
+	debug_hold = false
+	Audio.set_siren(false)
 	reset_progress()
 	Net.leave()
 	get_tree().change_scene_to_file(MENU_SCENE)

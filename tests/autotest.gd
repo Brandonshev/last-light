@@ -3,9 +3,17 @@ extends Node
 ##   host:   godot --path . -- --autotest=host [--relay=ws://...]
 ##   client: godot --path . -- --autotest=join            (relay code read from the host's file)
 ##           godot --path . -- --autotest=join:127.0.0.1  (direct IP)
-## Host bot: chops trees until it has 5 wood, banks it, then raises the cheapest tile.
-## Client bot: mines a rock, banks the stone. Both then write user://autotest_<role>.txt
-## (bank, packs, nodes, built tiles as seen on THEIR screen) and a screenshot.
+##
+## Expedition 1 (success):
+##   host chops 5 wood, banks it at the stockpile, raises the cheapest tile;
+##   client mines 2 stone and CARRIES it back to the pad (not deposited).
+##   Both stand on the pad and hold launch -> the stone is banked by the launch.
+## Host presses "Next expedition".
+## Expedition 2 (failure):
+##   both harvest one item and wait off the pad; the host pushes the tide with the
+##   debug path until the pad floods -> carried items lost, bank untouched.
+## Both windows then write user://autotest_<role>.txt (+ .png) describing what
+## THEIR screen shows, so the two can be compared.
 
 var role := ""
 var target := ""
@@ -16,6 +24,9 @@ var _state_t := 0.0
 var _goal_cell := Vector2i.ZERO
 var _goal_node := -1
 var _ghost := Vector2i.ZERO
+var _run := 1
+var _results := []
+var _seen_over := false
 var _done := false
 
 
@@ -58,7 +69,7 @@ func _process(delta: float) -> void:
 	var s := get_tree().current_scene
 	if s and s.name == "Planet" and s.world and s.avatars.has(Net.my_id):
 		_drive(s, delta)
-	if _t > 120.0:
+	if _t > 200.0:
 		get_tree().quit(2)
 
 
@@ -66,33 +77,43 @@ func _drive(s: Node, delta: float) -> void:
 	_state_t += delta
 	var me: Node3D = s.avatars[Net.my_id]
 	var w: PlanetWorld = s.world
+	var ex: Expedition = s.expedition
 	var pack: Array = Game.packs.get(Net.my_id, [])
+	var res := "wood" if role == "host" else "stone"
+	# Results arrive on both screens via the "results" event.
+	if ex.is_over() and not _seen_over:
+		_seen_over = true
+		_results.append(ex.results.duplicate(true))
+		Game.debug_hold = false
+		_go("results")
 	match _state:
 		"wait":
 			Game.debug_input = Vector2.ZERO
 			if _state_t > 1.5:
-				_pick_node(w, me, "wood" if role == "host" else "stone")
+				_pick_node(w, me, res)
 		"to_node":
 			if _walk(w, me, _goal_cell) or _state_t > 20.0:
 				_go("harvest")
 		"harvest":
 			Game.debug_input = Vector2.ZERO
-			var want := 5 if role == "host" else 2
+			var want := (5 if role == "host" else 2) if _run == 1 else 1
 			if pack.size() >= want:
-				_goal_cell = w.base_cell
-				_go("to_base")
+				if _run == 2:
+					_go("await_flood")
+				elif role == "host":
+					_go("to_stockpile")
+				else:
+					_goal_cell = _launch_cell(w)
+					_go("to_pad")
 			elif not w.nodes[_goal_node].alive or _state_t > 10.0:
-				_pick_node(w, me, "wood" if role == "host" else "stone")
-		"to_base":
-			if _walk(w, me, w.base_cell):
+				_pick_node(w, me, res)
+		"to_stockpile":
+			if _walk(w, me, w.cell_at(w.stockpile_pos)):
 				_go("deposit")
 		"deposit":
 			Game.debug_input = Vector2.ZERO
 			if pack.is_empty() and _state_t > 0.5:
-				if role == "host":
-					_pick_ghost(w)
-				else:
-					_go("idle")
+				_pick_ghost(w)
 		"to_ghost":
 			if _walk(w, me, _goal_cell):
 				_go("nudge")
@@ -104,15 +125,36 @@ func _drive(s: Node, delta: float) -> void:
 		"build":
 			Game.debug_input = Vector2.ZERO
 			if w.tiles[_ghost].built and _state_t > 1.5 or _state_t > 6.0:
-				_go("idle")
-		"idle":
+				_goal_cell = w.pad_cell
+				_go("to_pad")
+		"to_pad":
+			if _walk(w, me, _goal_cell):
+				_go("hold")
+		"hold":
 			Game.debug_input = Vector2.ZERO
-
-
-	# Both windows report at the same session time so their views can be compared.
-	if not _done and s._time >= 55.0:
-		_done = true
-		_report(s)
+			Game.debug_hold = true
+		"await_flood":
+			Game.debug_input = Vector2.ZERO
+			# Host forces the tide once both crew carry something (or after a while).
+			if role == "host" and _state_t > 1.0:
+				var all_loaded := true
+				for id in s.avatars:
+					if Game.packs.get(id, []).is_empty():
+						all_loaded = false
+				if (all_loaded or _state_t > 15.0) and fmod(_state_t, 0.25) < delta:
+					s._debug("tide")
+		"results":
+			Game.debug_input = Vector2.ZERO
+			if _run == 1:
+				if role == "host" and _state_t > 2.5:
+					s._on_next_pressed()
+				if not ex.is_over():
+					_run = 2
+					_seen_over = false
+					_go("wait")
+			elif not _done and _state_t > 1.5:
+				_done = true
+				_report(s)
 
 
 func _go(st: String) -> void:
@@ -120,12 +162,26 @@ func _go(st: String) -> void:
 	_state_t = 0.0
 
 
+## A pad tile away from the stockpile so carried items are NOT deposited.
+func _launch_cell(w: PlanetWorld) -> Vector2i:
+	var best := w.pad_cell
+	var best_d := 0.0
+	for nb in Hex.neighbors(w.pad_cell):
+		if w.walk_level(nb) < 0:
+			continue
+		var d := Hex.to_world(nb).distance_to(w.stockpile_pos)
+		if d > best_d:
+			best_d = d
+			best = nb
+	return best
+
+
 func _pick_node(w: PlanetWorld, me: Node3D, res: String) -> void:
 	var best := -1
 	var best_len := 999
 	var here := w.cell_at(me.position)
 	for n in w.nodes:
-		if n.resource != res or not n.alive or n.locked:
+		if n.resource != res or not n.alive or n.locked or w.is_flooded(n.cell):
 			continue
 		var p := w.find_path(here, n.cell)
 		if (not p.is_empty() or n.cell == here) and p.size() < best_len:
@@ -145,7 +201,8 @@ func _pick_ghost(w: PlanetWorld) -> void:
 					_goal_cell = nb
 					_go("to_ghost")
 					return
-	_go("idle")
+	_goal_cell = w.pad_cell
+	_go("to_pad")
 
 
 ## Steer along a hex path. Returns true on arrival.
@@ -165,11 +222,12 @@ func _walk(w: PlanetWorld, me: Node3D, goal: Vector2i) -> bool:
 	return false
 
 
+func _fmt(r: Dictionary) -> String:
+	return "success=%s collected=%s lost=%s time=%.1f bank=%s" % [r.get("success"), r.get("collected"), r.get("lost"), float(r.get("time", 0)), r.get("bank")]
+
+
 func _report(s: Node) -> void:
 	var w: PlanetWorld = s.world
-	var alive := []
-	for n in w.nodes:
-		alive.append("%d:%d" % [n.hp, 1 if n.alive else 0])
 	var built := 0
 	for c in w.expansion_cells:
 		if w.tiles[c].built:
@@ -179,11 +237,13 @@ func _report(s: Node) -> void:
 		"bank=%s" % [Game.bank],
 		"packs=%s" % [Game.packs],
 		"expansions_built=%d" % built,
-		"nodes=%s" % [",".join(alive)],
+		"phase=%s liquid=%.2f pad_level=%d" % [Expedition.Phase.keys()[s.expedition.phase], w.liquid_level, w.pad_level()],
 	]
+	for i in _results.size():
+		lines.append("run%d: %s" % [i + 1, _fmt(_results[i])])
 	var img := get_viewport().get_texture().get_image()
 	img.save_png("user://autotest_%s.png" % role)
 	var f := FileAccess.open("user://autotest_%s.txt" % role, FileAccess.WRITE)
 	f.store_string("\n".join(lines))
-	await get_tree().create_timer(4.0).timeout
+	await get_tree().create_timer(3.0).timeout
 	get_tree().quit(0)

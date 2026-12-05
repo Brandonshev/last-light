@@ -135,8 +135,6 @@ func _card(id: String, index: int, current: String, unlocked: Array, proposal: D
 	blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	blurb.custom_minimum_size = Vector2(172, 54)
 	vb.add_child(blurb)
-	var tide := _label("Tide: %d:%02d to flood" % [int(d.tide_duration) / 60, int(d.tide_duration) % 60], 13, Color(0.6, 0.85, 1.0))
-	vb.add_child(tide)
 	var btn := Button.new()
 	btn.custom_minimum_size = Vector2(0, 38)
 	btn.add_theme_font_size_override("font_size", 14)

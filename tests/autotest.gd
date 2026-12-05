@@ -240,7 +240,7 @@ func _drive_travel(s: Node, delta: float) -> void:
 			if _state_t > 1.5:
 				if role == "host":
 					# Pretend an Earth run went well: enough for the Engine and the Cinder upgrade.
-					Game.bank = { "wood": 6, "stone": 11, "scrap": 7, "gold": 0, "iron": 0, "crystal": 0 }
+					Game.bank = { "wood": 18, "stone": 23, "scrap": 15, "gold": 0, "iron": 0, "crystal": 0 }
 					_goal_cell = w.cell_at(w.repair_markers["engine"].pos)
 					_go("t_to_engine")
 				else:

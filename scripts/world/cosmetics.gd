@@ -7,7 +7,7 @@ class_name Cosmetics
 const ACHIEVEMENTS := {
 	"first_haul": { "name": "First haul", "desc": "Launch from any planet with cargo aboard" },
 	"repair_crew": { "name": "Repair crew", "desc": "Repair the Engine, Hull and Antenna" },
-	"close_call": { "name": "Close call", "desc": "Launch with under 5 seconds before the pad floods" },
+	"close_call": { "name": "Close call", "desc": "Launch while the sea is at the pad" },
 	"deep_breath": { "name": "Deep breath", "desc": "Finish an expedition without the shared oxygen dropping below half" },
 	"explorer": { "name": "Explorer", "desc": "Visit all four worlds" },
 	"icebreaker": { "name": "Icebreaker", "desc": "Break 20 ice tiles on Glacis" },

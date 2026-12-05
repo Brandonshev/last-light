@@ -41,7 +41,7 @@ func _test_effects() -> void:
 	_check(is_equal_approx(U.oxygen_drain_mult(), 1.3), "drills drain oxygen 30% faster")
 	_check(is_equal_approx(U.move_mult(), 1.3 * 0.8), "heavy cargo slows walking 20%")
 	_check(is_equal_approx(U.oxygen_max(), 125.0 * 0.75), "tide pumps cut max oxygen 25%")
-	_check(is_equal_approx(U.tide_speed(), 1.25) and is_equal_approx(U.tide_delay(), 20.0), "sails speed the tide, pumps delay it")
+	_check(is_equal_approx(U.sea_rate(), (1.0 / 900.0) * (1.0 + game.play_time / 2400.0) * (1.0 - 0.85 * game.shield / U.SHIELD_SEGMENTS) * 1.25 * 0.8), "sails speed Earth's sea, pumps slow it")
 	game.reset_progress()
 
 
@@ -56,13 +56,13 @@ func _test_station_flow() -> void:
 	s._arrive_t = 0.0
 	var me: int = net.my_id
 	_check(s.world.stations.size() == 4, "earth base has 4 stations (incl. wardrobe)")
-	# Tide pumps delay the tide by 20 s.
-	game.risky = { "pumps": true }
+	# Earth's water is the global sea level, not a per-run tide.
+	game.sea = 1.5
 	s.expedition._start()
-	s.expedition.elapsed = 15.0
-	_check(is_equal_approx(s.expedition.tide_level(15.0), s.world.def.liquid_start_level), "pumps: tide still flat at 15 s")
+	s.expedition.tick(0.1, s.avatars.keys())
+	_check(is_equal_approx(s.world.liquid_level, s.world.def.liquid_start_level + 1.5), "earth liquid follows Game.sea")
 	s.expedition.reset()
-	game.risky = {}
+	game.sea = 0.0
 	# Workshop: buying spends the bank and raises the level.
 	game.bank = { "wood": 6, "stone": 4, "scrap": 0, "gold": 0, "iron": 0, "crystal": 0 }
 	s._host_buy(me, "upgrade", "backpack")
@@ -97,7 +97,7 @@ func _test_station_flow() -> void:
 	_check(game.shield == 12 and game.completed, "12th segment completes the game")
 	await create_timer(5.0).timeout
 	_check(s.hud._results.visible, "completion screen shows")
-	_check(s.world.liquid_level < 0.0, "earth's tide receded (%.2f)" % s.world.liquid_level)
+	_check(load("res://scripts/world/upgrades.gd").sea_rate() == 0.0, "a finished shield stops Earth's sea rising")
 	s._host_buy(me, "shield", "segment")
 	_check(game.shield == 12, "no 13th segment")
 	# Saving round-trip.
@@ -164,7 +164,7 @@ func _test_cosmetics() -> void:
 	s._host_buy(me, "unstable", "toggle")
 	_check(game.unstable, "unstable orbit engaged")
 	var U = load("res://scripts/world/upgrades.gd")
-	_check(is_equal_approx(U.tide_speed(), 1.5) and is_equal_approx(U.yield_bonus(), 1.0), "unstable: tide x1.5, yield +100%")
+	_check(is_equal_approx(U.yield_bonus(), 1.0), "unstable: yield +100%")
 	# An unstable run: best haul recorded, Orbit breaker earned.
 	s.expedition._start()
 	game.packs[me] = ["wood", "wood", "stone", "scrap", "wood"]

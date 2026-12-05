@@ -86,7 +86,7 @@ static func earth() -> PlanetDef:
 	var d := PlanetDef.new()
 	d.id = "earth"
 	d.display_name = "Earth"
-	d.blurb = "Home. Calm tide. Wood, stone and scrap."
+	d.blurb = "Home. The sea rises as the ice melts. Wood, stone and scrap."
 	d.resource_main = "wood"
 	d.map_color = Color(0.3, 0.6, 0.9)
 	d.seed = 20261205
@@ -142,9 +142,9 @@ static func cinder() -> PlanetDef:
 	var d := PlanetDef.new()
 	d.id = "cinder"
 	d.display_name = "Cinder"
-	d.blurb = "Black rock and a lava tide. Gold veins. Geysers erupt."
+	d.blurb = "Black rock over a lava sea. Gold veins. Geysers erupt."
 	d.resource_main = "gold"
-	d.unlock_cost = { "wood": 6, "stone": 6, "scrap": 4 }
+	d.unlock_cost = { "wood": 18, "stone": 18, "scrap": 12 }
 	d.map_color = Color(0.95, 0.4, 0.12)
 	d.seed = 7741
 	d.radius = 6
@@ -200,7 +200,7 @@ static func glacis() -> PlanetDef:
 	d.display_name = "Glacis"
 	d.blurb = "Ice shelves over meltwater. Iron. Cracked ice gives way."
 	d.resource_main = "iron"
-	d.unlock_cost = { "gold": 10, "stone": 6 }
+	d.unlock_cost = { "gold": 30, "stone": 20 }
 	d.map_color = Color(0.6, 0.92, 0.98)
 	d.seed = 9152
 	d.radius = 6
@@ -255,7 +255,7 @@ static func mire() -> PlanetDef:
 	d.display_name = "Mire"
 	d.blurb = "Acid swamp. Crystal. Spore clouds choke the shared tank."
 	d.resource_main = "crystal"
-	d.unlock_cost = { "iron": 10, "gold": 6 }
+	d.unlock_cost = { "iron": 30, "gold": 18 }
 	d.map_color = Color(0.55, 0.85, 0.3)
 	d.seed = 3307
 	d.radius = 6
@@ -308,7 +308,7 @@ static func umbra() -> PlanetDef:
 	var d := PlanetDef.new()
 	d.id = "umbra"
 	d.display_name = "Umbra"
-	d.blurb = "A dead moon. Quicksilver tide. Build a factory to synthesise Sunseeds."
+	d.blurb = "A dead moon of quicksilver pools. Build a factory to synthesise Sunseeds."
 	d.resource_main = "lumen"
 	d.map_color = Color(0.72, 0.72, 0.78)
 	d.seed = 6610

@@ -8,9 +8,9 @@ extends Node
 enum Phase { LANDED, EXPLORING, RISING, EVACUATE, LAUNCHED, LOST }
 const PHASE_TEXT := {
 	Phase.LANDED: "LANDED  -  leave the pad to start the expedition",
-	Phase.EXPLORING: "EXPLORING  -  the tide is calm, for now",
-	Phase.RISING: "TIDE RISING  -  low ground floods first",
-	Phase.EVACUATE: "EVACUATE!  Get back to the ship",
+	Phase.EXPLORING: "EXPLORING  -  launch from the pad to bank your haul",
+	Phase.RISING: "EXPLORING",
+	Phase.EVACUATE: "EVACUATE!  The sea is at the pad",
 	Phase.LAUNCHED: "LAUNCHED",
 	Phase.LOST: "THE PAD FLOODED",
 }
@@ -44,7 +44,12 @@ func setup(s: Node, w: PlanetWorld) -> void:
 	session = s
 	world = w
 	def = w.def
-	world.set_liquid_level(def.liquid_start_level)
+	world.set_liquid_level(liquid())
+
+
+## Only Earth's sea moves (the global Game.sea); every other world's liquid stays put.
+func liquid() -> float:
+	return def.liquid_start_level + (Game.sea if def.id == "earth" else 0.0)
 
 
 func is_running() -> bool:
@@ -59,41 +64,8 @@ func is_dead(id: int) -> bool:
 	return dead.has(id)
 
 
-## Tide height (terrain levels) after `t` seconds: slow, then faster, and it
-## reaches just over the pad when the time runs out.
-func tide_level(t: float) -> float:
-	var u := clampf(tide_clock(t) / def.tide_duration, 0.0, 1.2)
-	var top := world.pad_level() + 0.3
-	return def.liquid_start_level + (top - def.liquid_start_level) * pow(u, def.tide_power)
-
-
-## Risky tech bends the tide clock: pumps delay it, solar sails speed it up.
-func tide_clock(t: float) -> float:
-	return maxf(0.0, t - Upgrades.tide_delay()) * Upgrades.tide_speed()
-
-
-func run_length() -> float:
-	return def.tide_duration / Upgrades.tide_speed() + Upgrades.tide_delay()
-
-
-func time_left() -> float:
-	return maxf(0.0, run_length() - elapsed)
-
-
 func max_oxygen() -> float:
 	return Upgrades.oxygen_max()
-
-
-## Seconds from now until the liquid covers a tile of `level` (-1 if it never will).
-func time_until_level(level: int) -> float:
-	var top := world.pad_level() + 0.3
-	var need := (level - 0.12 - def.liquid_start_level) / (top - def.liquid_start_level)
-	if need <= 0.0:
-		return 0.0
-	if need > 1.2:
-		return -1.0
-	var clock := def.tide_duration * pow(need, 1.0 / def.tide_power)
-	return maxf(0.0, clock / Upgrades.tide_speed() + Upgrades.tide_delay() - elapsed)
 
 
 # ============================================================== host
@@ -102,6 +74,8 @@ func tick(delta: float, ids: Array) -> void:
 	for id in ids:
 		if not health.has(id):
 			health[id] = 100.0
+	if def.id == "earth":
+		world.set_liquid_level(liquid())
 	match phase:
 		Phase.LANDED:
 			oxygen = max_oxygen()
@@ -126,12 +100,7 @@ func _start() -> void:
 func _tick_running(delta: float, ids: Array) -> void:
 	elapsed += delta
 	stats.time = elapsed
-	world.set_liquid_level(tide_level(elapsed))
-	# Phase from the tide.
-	var u := tide_clock(elapsed) / def.tide_duration
-	if phase == Phase.EXPLORING and u >= def.calm_fraction:
-		_set_phase(Phase.RISING)
-	if phase != Phase.EVACUATE and (world.liquid_level >= world.pad_level() - 1.3 or time_left() <= Upgrades.evacuate_warning()):
+	if phase != Phase.EVACUATE and world.liquid_level >= world.pad_level() - 1.3:
 		_set_phase(Phase.EVACUATE)
 	# Shared oxygen: drains per player away from the ship, refills at the pad.
 	var anyone_on_pad := false
@@ -208,6 +177,7 @@ func _caught(id: int, reason: String) -> void:
 
 
 func _finish(success: bool, ids: Array) -> void:
+	var close_call := phase == Phase.EVACUATE
 	for id in ids:
 		var pack: Array = Game.packs.get(id, [])
 		for r in pack:
@@ -236,7 +206,7 @@ func _finish(success: bool, ids: Array) -> void:
 			Game.best_haul[def.id] = total
 			results["new_best"] = true
 		results["best"] = int(Game.best_haul.get(def.id, 0))
-	session.host_achievements({ "success": success, "items": total, "time_left": time_left(),
+	session.host_achievements({ "success": success, "items": total, "time_left": 0.0 if close_call else 99.0,
 		"min_o2": min_o2, "unstable": Game.unstable })
 	Net.broadcast("results", results)
 	session.apply_results(results)
@@ -291,7 +261,7 @@ func reset() -> void:
 			c.node.queue_free()
 	canisters.clear()
 	results = {}
-	world.set_liquid_level(def.liquid_start_level)
+	world.set_liquid_level(liquid())
 	world.reset_nodes()
 	session.on_phase_changed(phase)
 

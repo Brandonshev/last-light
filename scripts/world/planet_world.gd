@@ -104,17 +104,17 @@ func set_liquid_level(l: float) -> void:
 
 ## Moves from `p` by `step` (xz), refusing water, locked tiles and tall cliffs.
 ## Slides along one axis when the diagonal is blocked.
-func try_move(p: Vector3, step: Vector3) -> Vector3:
+func try_move(p: Vector3, step: Vector3, up := STEP_UP) -> Vector3:
 	for s in [step, Vector3(step.x, 0, 0), Vector3(0, 0, step.z)]:
 		if s.length_squared() < 0.000001:
 			continue
 		var np: Vector3 = p + s
-		if _can_stand(cell_at(p), np):
+		if _can_stand(cell_at(p), np, up):
 			return np
 	return p
 
 
-func _can_stand(from_cell: Vector2i, np: Vector3) -> bool:
+func _can_stand(from_cell: Vector2i, np: Vector3, up := STEP_UP) -> bool:
 	var to_cell := cell_at(np)
 	var to_lvl := walk_level(to_cell)
 	if to_lvl < 0:
@@ -126,7 +126,7 @@ func _can_stand(from_cell: Vector2i, np: Vector3) -> bool:
 	var from_lvl := walk_level(from_cell)
 	if from_lvl < 0:
 		return true   # standing somewhere odd: let them out
-	return to_lvl - from_lvl <= STEP_UP and from_lvl - to_lvl <= STEP_DOWN
+	return to_lvl - from_lvl <= up and from_lvl - to_lvl <= STEP_DOWN
 
 
 func cell_center(c: Vector2i) -> Vector3:
@@ -342,7 +342,8 @@ func _place_nodes() -> void:
 func _add_node(type: String, c: Vector2i, locked: bool) -> void:
 	var spec: Dictionary = def.node_types[type]
 	# Greed is risky: nodes on low ground (first to flood) hold the most.
-	var rich: bool = tiles[c].level <= def.rich_level
+	# Expansion nodes (locked) are always rich: building out the island pays in production.
+	var rich: bool = locked or tiles[c].level <= def.rich_level
 	var hp: int = spec.hp + (def.rich_bonus if rich else 0)
 	nodes.append({ "id": nodes.size(), "type": type, "resource": spec.resource, "cell": c, "rich": rich,
 		"hp": hp, "max_hp": hp, "alive": true, "locked": locked, "regrow": spec.regrow,

@@ -52,6 +52,9 @@ var _vote := {}              ## risky-tech vote in progress (host-authoritative,
 var _yield_acc := {}         ## host: id -> fractional bonus items (solar sails)
 var _sun: SunRig
 var _panel_key := ""
+var _cam_yaw := 0.0          ## camera orbit around the player (Z/C or right-drag)
+var _jumps := {}             ## id -> _time the jump started (a jump clears one extra level)
+const JUMP_T := 0.55
 var _shake := 0.0            ## camera trauma 0..1 (squared for the offset)
 var _pings := []             ## [{node, id, pos, until}]
 var _tip_t := 0.0
@@ -61,6 +64,7 @@ const PING_TIME := 4.2
 var _vote_sig := ""
 var _vote_heard := {}
 var factory: Factory          ## Umbra only
+var _earth_lost := false
 
 
 func _ready() -> void:
@@ -69,9 +73,9 @@ func _ready() -> void:
 	add_child(world)
 	planet_id = Game.planet
 	var def := Planets.get_def(planet_id)
-	if Game.completed and planet_id == "earth":
-		_calm_earth(def)
 	world.setup(def)
+	if planet_id == "earth" and Net.is_host:
+		Game.earth_pad = world.pad_level()
 	for e in Game.built_tiles.get(planet_id, []):
 		world.build_tile(Vector2i(int(e[0]), int(e[1])), false)
 	expedition = Expedition.new()
@@ -230,6 +234,9 @@ func _welcome() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+		_cam_yaw -= event.relative.x * 0.008
+		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	match event.keycode:
@@ -240,6 +247,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_close_map()
 			else:
 				hud.toggle_pause()
+		KEY_SPACE:
+			if _time - float(_jumps.get(Net.my_id, -9.0)) > JUMP_T:
+				_jumps[Net.my_id] = _time
+				Net.send_to_host("jump")
 		KEY_Q:
 			_drop_ping()
 		KEY_L:
@@ -310,10 +321,8 @@ func _host_debug(what: String) -> void:
 		return
 	match what:
 		"tide":
-			if expedition.phase == Expedition.Phase.LANDED:
-				expedition._start()
-			expedition.elapsed += 20.0
-			hud.toast("[debug] tide +20 s")
+			Game.sea += 0.5
+			hud.toast("[debug] Earth sea +0.5 m")
 		"moon":
 			if planet_id == "umbra" or not (expedition.is_over() or expedition.phase == Expedition.Phase.LANDED):
 				hud.toast("[debug] moon jump only works while landed")
@@ -359,17 +368,25 @@ func _read_input() -> Vector2:
 	var v := Vector2(
 		float(Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)),
 		float(Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)))
-	return v.normalized() if v.length() > 1.0 else v
+	v = v.normalized() if v.length() > 1.0 else v
+	return v.rotated(-_cam_yaw)   # W always walks away from the camera
 
 
 func _read_hold() -> bool:
 	if Game.debug_hold:
 		return true
-	return get_window().has_focus() and (Input.is_physical_key_pressed(KEY_E) or Input.is_physical_key_pressed(KEY_SPACE))
+	return get_window().has_focus() and Input.is_physical_key_pressed(KEY_E)
 
 
-func _move(p: Vector3, dir: Vector2, delta: float) -> Vector3:
-	var np := world.try_move(p, Vector3(dir.x, 0, dir.y) * SPEED * Upgrades.move_mult() * delta)
+func _jump_h(id: int) -> float:
+	var t := (_time - float(_jumps.get(id, -9.0))) / JUMP_T
+	return 4.4 * t * (1.0 - t) if t < 1.0 else 0.0
+
+
+func _move(p: Vector3, dir: Vector2, delta: float, id := Net.my_id) -> Vector3:
+	# Mid-jump you clear one extra level of cliff.
+	var up := PlanetWorld.STEP_UP + (1 if _jump_h(id) > 0.0 else 0)
+	var np := world.try_move(p, Vector3(dir.x, 0, dir.y) * SPEED * Upgrades.move_mult() * delta, up)
 	np.y = world.surface_y(np)
 	return np
 
@@ -392,7 +409,7 @@ func _physics_process(delta: float) -> void:
 		for id in avatars:
 			if expedition.is_dead(id) or expedition.is_over():
 				continue
-			targets[id] = _move(targets.get(id, avatars[id].position), _inputs.get(id, Vector2.ZERO), delta)
+			targets[id] = _move(targets.get(id, avatars[id].position), _inputs.get(id, Vector2.ZERO), delta, id)
 		if not expedition.is_over():
 			_host_harvest(delta)
 			_host_deposit(delta)
@@ -407,6 +424,9 @@ func _physics_process(delta: float) -> void:
 			_vote.ends_in = float(_vote.ends_in) - delta
 			if _vote.ends_in <= 0.0:
 				_end_vote(false, "Time ran out - nobody installs anything without both crew agreeing")
+		if Game.earth_lost() and not _earth_lost:
+			Net.broadcast("earth_lost", [])
+			_apply_earth_lost()
 		if not _proposal.is_empty() and _can_travel() != "":
 			_cancel_proposal(_can_travel())
 		if tick:
@@ -457,11 +477,16 @@ func _process(delta: float) -> void:
 			a.position.x = p.x
 			a.position.z = p.z
 		# Smooth vertical so stepping up a level looks like a hop, not a teleport.
-		a.position.y = lerpf(a.position.y, world.surface_y(a.position), 1.0 - exp(-16.0 * delta))
+		a.position.y = lerpf(a.position.y, world.surface_y(a.position) + _jump_h(id), 1.0 - exp(-16.0 * delta))
 	var me: Node3D = avatars.get(Net.my_id)
+	if get_window().has_focus():
+		_cam_yaw += (float(Input.is_physical_key_pressed(KEY_Z)) - float(Input.is_physical_key_pressed(KEY_C))) * 1.8 * delta
 	if me and not _cam_override:
-		_camera.position = _camera.position.lerp(me.position + CAM_OFFSET, 1.0 - exp(-(2.5 if _arrive_t > 0.0 else 5.0) * delta))
-		_camera.look_at(_camera.position - CAM_OFFSET + Vector3(0, 0.6, 0))
+		var off := CAM_OFFSET.rotated(Vector3.UP, _cam_yaw)
+		# Follow the feet, not the jump arc, so jumping doesn't bob the camera.
+		var feet := Vector3(me.position.x, world.surface_y(me.position), me.position.z)
+		_camera.position = _camera.position.lerp(feet + off, 1.0 - exp(-(2.5 if _arrive_t > 0.0 else 5.0) * delta))
+		_camera.look_at(_camera.position - off + Vector3(0, 0.6, 0))
 	_shake = maxf(0.0, _shake - delta * 1.6)
 	var k2 := _shake * _shake
 	_camera.h_offset = k2 * 0.45 * sin(_time * 47.0)
@@ -798,7 +823,18 @@ func _apply_travel(data: Dictionary) -> void:
 		_camera.position = from.lerp(pad + Vector3(0, 18, 20), t * t)
 		_camera.look_at(world.ship.position + Vector3(0, 1.5, 0)), 0.0, 1.0, TRAVEL_TIME - 0.4)
 	get_tree().create_timer(1.7).timeout.connect(func(): hud.fade_to(1.0, 0.9))
-	get_tree().create_timer(TRAVEL_TIME).timeout.connect(func(): get_tree().change_scene_to_file(Game.PLANET_SCENE))
+	get_tree().create_timer(TRAVEL_TIME).timeout.connect(_play_travel_cutscene)
+
+
+## Between worlds: ship -> hot sun -> melting Earth -> destination. Skipped by the autotests.
+func _play_travel_cutscene() -> void:
+	if Game.debug_input != null:
+		get_tree().change_scene_to_file(Game.PLANET_SCENE)
+		return
+	var cut := TravelCutscene.new()
+	cut.dest = Game.planet
+	hud.add_child(cut)
+	cut.finished.connect(func(): get_tree().change_scene_to_file(Game.PLANET_SCENE))
 
 
 func _apply_repaired(msg: Array) -> void:
@@ -912,7 +948,7 @@ func _host_buy(from: int, kind: String, id: String) -> void:
 			if not Game.completed:
 				return
 			Game.unstable = not Game.unstable
-			note = ("UNSTABLE ORBIT engaged by %s: richer nodes, faster tides" % who) if Game.unstable else "Back to a stable orbit"
+			note = ("UNSTABLE ORBIT engaged by %s: richer nodes" % who) if Game.unstable else "Back to a stable orbit"
 		_:
 			return
 	_broadcast_progress(note, { "kind": kind, "id": id })
@@ -1063,11 +1099,26 @@ func _host_victory() -> void:
 	Game.completion_time = Game.play_time
 	var st := Game.stats.duplicate()
 	st["planets"] = Game.unlocked.size()
+	st["sea"] = snappedf(Game.sea, 0.01)
 	var data := { "stats": st, "time": Game.completion_time }
 	Game.save_game()
 	Net.broadcast("victory", data)
 	_apply_victory(data)
 	host_achievements({})
+
+
+func _apply_earth_lost() -> void:
+	if _earth_lost:
+		return
+	_earth_lost = true
+	hud.toast("EARTH IS LOST - the sea has swallowed the launch pad")
+	Audio.play("warn", 0.0, 0.7)
+	shake(1.0)
+	get_tree().create_timer(6.0).timeout.connect(func():
+		if Net.is_host:
+			Game.reset_progress()
+			Game.save_game()
+		Game.return_to_menu("The sea swallowed Earth's launch pad. Earth is lost - a new campaign begins."))
 
 
 func _apply_victory(d: Dictionary) -> void:
@@ -1079,24 +1130,12 @@ func _apply_victory(d: Dictionary) -> void:
 	_sun.play_finale()
 	shake(0.8)
 	Audio.play("shield", 0.0, 0.7)
-	# Earth's tide falls back for good.
-	if planet_id == "earth":
-		_calm_earth(world.def)
-		var from := world.liquid_level
-		var tw := create_tween()
-		tw.tween_interval(1.0)
-		tw.tween_method(func(l: float): world.set_liquid_level(l), from, world.def.liquid_start_level, 3.0).set_trans(Tween.TRANS_SINE)
 	get_tree().create_timer(4.5).timeout.connect(func():
 		if is_inside_tree():
 			hud.show_completion(d.get("stats", {}), float(d.get("time", 0.0))))
 
 
 ## After the ending the sea around Earth sits lower and rises more slowly.
-static func _calm_earth(def: PlanetDef) -> void:
-	def.liquid_start_level = -0.2
-	def.tide_duration = 190.0
-
-
 func _host_regrow() -> void:
 	for n in world.nodes:
 		if not n.alive and _time >= n.get("regrow_at", INF):
@@ -1130,7 +1169,7 @@ func _broadcast_state() -> void:
 	var rp := []
 	for part in _repair_progress:
 		rp.append([part, snappedf(_repair_progress[part], 0.01)])
-	Net.broadcast("state", { "p": pos, "b": bp, "r": rp, "x": expedition.pack_state() })
+	Net.broadcast("state", { "p": pos, "b": bp, "r": rp, "x": expedition.pack_state(), "sea": snappedf(Game.sea, 0.0001) })
 
 
 func _send_snapshot(to_id: int) -> void:
@@ -1176,6 +1215,9 @@ func _on_message(from_id: int, kind: String, data: Variant) -> void:
 				if data is Array and data.size() >= 2:
 					_inputs[from_id] = Vector2(float(data[0]), float(data[1])).limit_length(1.0)
 					expedition.holding[from_id] = data.size() > 2 and int(data[2]) == 1
+			"jump":
+				_jumps[from_id] = _time
+				Net.broadcast("jumped", from_id)
 			"hello":
 				_ensure_avatar(from_id)
 				_send_snapshot(from_id)
@@ -1220,13 +1262,18 @@ func _on_message(from_id: int, kind: String, data: Variant) -> void:
 		"vote": _apply_vote(data)
 		"vote_end": _apply_vote_end(data)
 		"victory": _apply_victory(data)
+		"earth_lost": _apply_earth_lost()
 		"ping": _apply_ping(data)
+		"jumped":
+			if int(data) != Net.my_id:
+				_jumps[int(data)] = _time
 		"looks": _apply_looks(data)
 		"achieve": _apply_achieve(data)
 		_: hazards.on_message(kind, data)
 
 
 func _apply_state(data: Dictionary) -> void:
+	Game.sea = float(data.get("sea", Game.sea))
 	for e in data.get("p", []):
 		var id := int(e[0])
 		_ensure_avatar(id)
@@ -1437,12 +1484,10 @@ func on_phase_changed(p: int) -> void:
 		shake(0.7)
 	match p:
 		Expedition.Phase.EXPLORING:
-			hud.toast("Shift started - the quicksilver will rise" if factory else "Expedition started - the tide will rise")
-		Expedition.Phase.RISING:
-			hud.toast("The tide is rising!")
-			Audio.play("warn")
+			hud.toast("Shift started - the factory is running" if factory else "Expedition started - every minute away, Earth's sea keeps rising")
 		Expedition.Phase.EVACUATE:
-			hud.toast("EVACUATE - the pad route is about to flood!")
+			hud.toast("EVACUATE - the sea is reaching the pad!")
+			Audio.play("warn")
 
 
 # ============================================================== players
@@ -1530,8 +1575,13 @@ func _update_expedition_hud() -> void:
 	if me:
 		var t = world.tiles.get(world.cell_at(me.position))
 		my_cell_level = t.level if t else -1
-	hud.set_tide(world.liquid_level, world.pad_level(), my_cell_level, e.time_left() if e.is_running() else (-2.0 if e.is_over() else -1.0),
-		Upgrades.gauge_level(), e.time_until_level(my_cell_level) if e.is_running() and my_cell_level >= 0 else -1.0)
+	# The gauge always shows EARTH's sea, wherever the crew is.
+	var rate := Upgrades.sea_rate()
+	var sea_l := 0.6 + Game.sea
+	var on_earth := planet_id == "earth"
+	var tile_in := (my_cell_level - 0.12 - sea_l) / rate if on_earth and rate > 0.0 and my_cell_level >= 0 else -1.0
+	hud.set_tide(sea_l, Game.earth_pad, my_cell_level if on_earth else -1, (Game.earth_pad - 0.12 - sea_l) / rate if rate > 0.0 else -1.0,
+		Upgrades.gauge_level(), tile_in, Game.sea, rate)
 	hud.set_health(e.health.get(Net.my_id, 100.0), e.dead.get(Net.my_id, -1.0) if e.is_dead(Net.my_id) else -1.0)
 	var danger := 0.0
 	if e.phase == Expedition.Phase.EVACUATE:
@@ -1743,9 +1793,9 @@ func _update_tips() -> void:
 	elif running and Settings.take_tip("oxygen"):
 		tip = "The OXYGEN bar (top) is SHARED: it drains for both of you. Blue canisters refill it."
 	elif pack.size() > 0 and Settings.take_tip("deposit"):
-		tip = "Carry it to the %s to bank it for the crew, or launch with it. The tide takes anything you're still holding." % ("HUB" if factory else "STOCKPILE")
-	elif e.phase == Expedition.Phase.RISING and Settings.take_tip("tide"):
-		tip = "The TIDE is rising (gauge, right). Get back to the ship pad before it floods!"
+		tip = "Carry it to the %s to bank it for the crew, or launch with it. If your suit fails you drop what you're holding." % ("HUB" if factory else "STOCKPILE")
+	elif running and Settings.take_tip("tide"):
+		tip = "The gauge (right) is EARTH's sea. The sun melts the ice caps every minute, wherever you are. Shield segments slow it."
 	elif running and world.on_pad(me.position) and _scene_t > 8.0 and Settings.take_tip("launch"):
 		tip = "To %s, BOTH crew stand on the pad, then hold E." % ("end the shift" if factory else "launch")
 	elif planet_id == "earth" and not Game.ship_repaired() and not running and Game.bank.values().reduce(func(a, b): return a + int(b), 0) >= 6 and Settings.take_tip("repair"):
@@ -1759,7 +1809,7 @@ func _update_tips() -> void:
 	elif factory and factory.sim.demand > factory.sim.supply + 0.01 and Settings.take_tip("f_power"):
 		tip = "POWER IS LOW: every machine slows down. Build Solar panels (0), or Generators (9) fed with helium."
 	elif factory and running and Settings.take_tip("f_tide"):
-		tip = "Quicksilver destroys items on flooded belts and stalls flooded machines. Lumen only lies in the low craters."
+		tip = "Lumen only lies in the low craters. A machine drops its output onto a belt leading AWAY from it."
 	elif factory and int(Game.bank.get("sunseed", 0)) > 0 and Settings.take_tip("f_seed"):
 		tip = "A SUNSEED! The drive needs 3. Or press O in build mode to overclock a machine (+50% speed, more power)."
 	elif avatars.size() > 1 and _scene_t > 40.0 and Settings.take_tip("ping"):

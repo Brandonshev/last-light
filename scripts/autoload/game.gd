@@ -45,6 +45,9 @@ var moon := ""
 var factory: Array = []
 ## True while the next scene should play the crash landing instead of a landing.
 var crashing := false
+## Earth's sea rise in terrain levels (1 level = 1 m on the HUD). Rises all game, everywhere.
+var sea := 0.0
+var earth_pad := 5               ## Earth's launch pad level; the sea reaching it loses Earth
 ## Each player's look: id -> {suit, hat}. Runtime only; every player saves their own.
 var looks := {}
 
@@ -96,11 +99,13 @@ func reset_progress() -> void:
 	moon = ""
 	factory = []
 	crashing = false
+	sea = 0.0
 
 
 func _process(delta: float) -> void:
 	if session_started and Net.is_host:
 		play_time += delta
+		sea += Upgrades.sea_rate() * delta
 
 
 func stat_add(key: String, n := 1) -> void:
@@ -113,7 +118,8 @@ func progress_state() -> Dictionary:
 		"built_tiles": built_tiles, "upgrades": upgrades, "risky": risky, "shield": shield,
 		"stats": stats, "play_time": snappedf(play_time, 0.1), "completed": completed,
 		"completion_time": completion_time, "achievements": achievements, "visited": visited,
-		"unstable": unstable, "best_haul": best_haul, "moon": moon, "factory": factory }
+		"unstable": unstable, "best_haul": best_haul, "moon": moon, "factory": factory,
+		"sea": snappedf(sea, 0.001), "earth_pad": earth_pad }
 
 
 ## Apply state from the host or a save file (JSON turns ints into floats).
@@ -142,6 +148,8 @@ func apply_progress(d: Dictionary, include_planet := false) -> void:
 		if bool(d.risky[k]):
 			risky[str(k)] = true
 	shield = int(d.get("shield", 0))
+	sea = float(d.get("sea", sea))
+	earth_pad = int(d.get("earth_pad", earth_pad))
 	stats = {}
 	for k in d.get("stats", {}):
 		stats[str(k)] = int(d.stats[k])
@@ -205,6 +213,11 @@ func save_summary() -> String:
 	var t := int(d.get("play_time", 0))
 	return "Shield %d/12  ·  %d planets  ·  %d:%02d played%s" % [int(d.get("shield", 0)), d.get("unlocked", []).size(),
 		t / 60, t % 60, "  ·  COMPLETE" if d.get("completed", false) else ""]
+
+
+## The sea has reached Earth's launch pad (liquid starts at 0.6, a tile floods 0.12 below its top).
+func earth_lost() -> bool:
+	return sea > earth_pad - 0.72
 
 
 func ship_repaired() -> bool:

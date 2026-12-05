@@ -1,7 +1,10 @@
 LAST LIGHT  v1.1.0
-Online co-op for 2 players. The sun is dying and swelling, and the seas are
-rising on every world. Harvest dying planets, bank your haul before the tide
-cuts you off, and build a 12-segment shield around the sun.
+Online co-op for 2 players. The sun keeps getting hotter and Earth's ice is
+melting, so Earth's sea rises every minute you play. Fly to the other worlds,
+harvest them (no time limit there) and build a 12-segment shield around the
+sun before the sea reaches Earth's launch pad. Faster = less of Earth drowned.
+The first time you press Host or Join, Mission Control briefs you on every
+control (replay it any time with "How to play" on the main menu).
 About 25-30 minutes to reach the moon, then a hard factory act on top.
 
 WHAT'S IN THIS ZIP
@@ -62,7 +65,9 @@ CONTROLS
 ------------------------------------------------------------------
   WASD / arrows   move (you harvest trees, rocks and ore automatically
                   by walking up to them)
-  E / Space       use a station, launch (hold E on the pad, both players)
+  Space           jump (clears one extra cliff level)
+  Z / C           swing the camera around you (or drag with right mouse)
+  E               use a station, launch (hold E on the pad, both players)
   Y / N           vote yes / no (big decisions need BOTH players)
   M or Tab        star map (travel between worlds)
   Q               drop a "come here" marker for your crewmate

@@ -14,6 +14,7 @@ func _initialize() -> void:
 	await _test_cinder()
 	await _test_glacis()
 	await _test_mire()
+	await _test_jump()
 	print("RESULT: %s (%d failures)" % ["ALL PASS" if _fails == 0 else "FAILED", _fails])
 	quit(0 if _fails == 0 else 1)
 
@@ -126,4 +127,23 @@ func _test_mire() -> void:
 	var a: Vector3 = s.hazards.spore_pos(1)
 	s.expedition.elapsed += 10.0
 	_check(a.distance_to(s.hazards.spore_pos(1)) > 0.5, "mire: clouds drift with the shared clock")
+	await _unload(s)
+
+
+## A 2-level cliff blocks walking but a jump (one extra level) clears it.
+func _test_jump() -> void:
+	var s = await _load("earth")
+	var w = s.world
+	var pair := []
+	for a in w.tiles.keys():
+		for b in Hex.neighbors(a):
+			if w.walk_level(a) >= 0 and w.walk_level(b) - w.walk_level(a) == 2 and pair.is_empty():
+				pair = [a, b]
+	if pair.is_empty():
+		_check(true, "jump: (no 2-level cliff on this map, skipped)")
+	else:
+		var from: Vector3 = w.cell_center(pair[0])
+		var step: Vector3 = w.cell_center(pair[1]) - from
+		_check(w.cell_at(w.try_move(from, step)) == pair[0], "jump: walking can't climb a 2-level cliff")
+		_check(w.cell_at(w.try_move(from, step, 2)) == pair[1], "jump: a jump clears it")
 	await _unload(s)

@@ -20,7 +20,7 @@ const NORMAL := {
 		"desc": ["Shared tank +25%", "Shared tank +25%", "Shared tank +25%"] },
 	"gauge": { "name": "Tide gauge", "levels": [
 		{ "scrap": 4, "wood": 3 }, { "gold": 5, "scrap": 3 }, { "iron": 5, "crystal": 3 }],
-		"desc": ["Exact pad-flood countdown", "Shows when YOUR tile floods", "Evacuate warning 15 s earlier"] },
+		"desc": ["Exact Earth-flood countdown", "Shows when YOUR tile floods", "Shows the sea's rise per minute"] },
 }
 
 const RISKY := {
@@ -29,9 +29,9 @@ const RISKY := {
 	"cargo": { "name": "Heavy cargo pods", "icon": "HC", "color": Color(0.75, 0.6, 0.4),
 		"benefit": "Carry 2x as much", "drawback": "Move 20% slower", "cost": { "wood": 8, "iron": 4 } },
 	"sail": { "name": "Solar sail harvesters", "icon": "SS", "color": Color(1.0, 0.85, 0.3),
-		"benefit": "+50% yield from every node", "drawback": "Tide rises 25% faster", "cost": { "gold": 8, "scrap": 4 } },
+		"benefit": "+50% yield from every node", "drawback": "Earth's sea rises 25% faster", "cost": { "gold": 8, "scrap": 4 } },
 	"pumps": { "name": "Tide pumps", "icon": "TP", "color": Color(0.4, 0.75, 1.0),
-		"benefit": "Tide starts 20 s later", "drawback": "Max oxygen -25%", "cost": { "stone": 8, "iron": 4 } },
+		"benefit": "Earth's sea rises 20% slower", "drawback": "Max oxygen -25%", "cost": { "stone": 8, "iron": 4 } },
 }
 
 const SHIELD_SEGMENTS := 12
@@ -88,26 +88,22 @@ static func oxygen_drain_mult() -> float:
 
 
 ## Extra items per hit (fractional, accumulated per player).
-## Unstable orbit (post-game): richer nodes (+100% yield) and a 50% faster tide.
+## Unstable orbit (post-game): richer nodes (+100% yield).
 const UNSTABLE_YIELD := 1.0
-const UNSTABLE_TIDE := 1.5
 
 
 static func yield_bonus() -> float:
 	return (0.5 if has("sail") else 0.0) + (UNSTABLE_YIELD if Game.unstable else 0.0)
 
 
-static func tide_speed() -> float:
-	return (1.25 if has("sail") else 1.0) * (UNSTABLE_TIDE if Game.unstable else 1.0)
-
-
-static func tide_delay() -> float:
-	return 20.0 if has("pumps") else 0.0
+## Earth's sea rise (levels per second): the sun heats up over time, every shield
+## segment cools it. Starts at 1 level per 15 min, doubling after 40 min unshielded.
+static func sea_rate() -> float:
+	if Game.completed:
+		return 0.0
+	var r := (1.0 / 900.0) * (1.0 + Game.play_time / 2400.0) * (1.0 - 0.85 * Game.shield / SHIELD_SEGMENTS)
+	return r * (1.25 if has("sail") else 1.0) * (0.8 if has("pumps") else 1.0)
 
 
 static func gauge_level() -> int:
 	return level("gauge")
-
-
-static func evacuate_warning() -> float:
-	return 45.0 if gauge_level() >= 3 else 30.0

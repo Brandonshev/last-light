@@ -214,7 +214,7 @@ func _unstable() -> void:
 	var head := _label("UNSTABLE ORBIT  -  %s" % ("ENGAGED" if Game.unstable else "off"), 20, Color(0.75, 0.6, 1.0))
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(head)
-	box.add_child(_label("+ Nodes yield double   - Tides rise 50% faster   Best hauls go in the Logbook", 14, Color(0.85, 0.85, 1.0)))
+	box.add_child(_label("+ Nodes yield double   Best hauls go in the Logbook", 14, Color(0.85, 0.85, 1.0)))
 	var b := _button("Return to a stable orbit" if Game.unstable else "Engage unstable orbit")
 	b.custom_minimum_size = Vector2(260, 42)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER

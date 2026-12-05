@@ -352,7 +352,7 @@ func _build_tide() -> void:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 6)
 	panel.add_child(vb)
-	var title := _label("TIDE", 14, Color(0.6, 0.85, 1.0))
+	var title := _label("EARTH", 14, Color(0.6, 0.85, 1.0))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(title)
 	_tide_back = ColorRect.new()
@@ -585,7 +585,7 @@ func set_phase(text: String, phase: int) -> void:
 
 
 ## level/pad_level are in terrain levels; seconds_left -1 = not started, -2 = run over.
-func set_tide(level: float, pad_level: int, you_level: int, seconds_left: float, gauge := 1, tile_in := -1.0) -> void:
+func set_tide(level: float, pad_level: int, you_level: int, seconds_left: float, gauge := 1, tile_in := -1.0, sea := 0.0, rate := 0.0) -> void:
 	var top := float(pad_level) + 1.0
 	var frac := clampf(level / top, 0.0, 1.0)
 	_tide_fill.size = Vector2(46, TIDE_H * frac)
@@ -602,12 +602,14 @@ func set_tide(level: float, pad_level: int, you_level: int, seconds_left: float,
 			# Basic gauge: rounded up to the next 15 s.
 			shown = ceilf(seconds_left / 15.0) * 15.0
 			approx = "~"
-		_tide_label.text = "Pad floods\nin %s%d:%02d" % [approx, int(shown) / 60, int(shown) % 60]
+		_tide_label.text = "EARTH SEA\n+%.2f m\nfloods in\n%s%d:%02d" % [sea, approx, int(shown) / 60, int(shown) % 60]
+		if gauge >= 3:
+			_tide_label.text += "\n+%.2f m/min" % (rate * 60.0)
 		if gauge >= 2 and tile_in >= 0.0 and you_level >= 0:
 			_tide_label.text += "\nYour tile\n%d:%02d" % [int(tile_in) / 60, int(tile_in) % 60]
-		_tide_label.add_theme_color_override("font_color", Color(1, 0.45, 0.35) if seconds_left < 30.0 else Color.WHITE)
+		_tide_label.add_theme_color_override("font_color", Color(1, 0.45, 0.35) if seconds_left < 120.0 else Color.WHITE)
 	else:
-		_tide_label.text = "Run over" if seconds_left < -1.5 else "Calm"
+		_tide_label.text = "EARTH SEA\n+%.2f m\nheld back" % sea
 		_tide_label.add_theme_color_override("font_color", Color.WHITE)
 
 
@@ -707,7 +709,7 @@ func show_completion(st: Dictionary, seconds: float) -> void:
 	if _font:
 		title.add_theme_font_override("font", _font)
 	_results_body.add_child(title)
-	var sub := _label("The tides are falling back. Earth will see another spring.", 16, Color(0.85, 0.9, 1.0))
+	var sub := _label("The sun is cooling. Earth's seas stopped rising at +%.2f m - lower is better." % float(st.get("sea", 0.0)), 16, Color(0.85, 0.9, 1.0))
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_results_body.add_child(sub)
 	var t := int(seconds)
@@ -718,6 +720,7 @@ func show_completion(st: Dictionary, seconds: float) -> void:
 		["Times caught", str(int(st.get("caught", 0)))],
 		["Upgrades bought", str(int(st.get("upgrades", 0)))],
 		["Planets reached", str(int(st.get("planets", 1)))],
+		["Earth's sea rose", "+%.2f m" % float(st.get("sea", 0.0))],
 	]
 	var grid := GridContainer.new()
 	grid.columns = 2

@@ -70,9 +70,10 @@ func _ready() -> void:
 	if ResourceLoader.exists(TITLE_FONT):
 		$Header/Title.add_theme_font_override("font", load(TITLE_FONT))
 		_code_label.add_theme_font_override("font", load(TITLE_FONT))
-	_host_btn.pressed.connect(_on_host)
-	_join_btn.pressed.connect(_on_join)
-	_code.text_submitted.connect(func(_t): _on_join())
+	# First time: the mission-control briefing plays before hosting / joining.
+	_host_btn.pressed.connect(func(): _brief_then(_on_host))
+	_join_btn.pressed.connect(func(): _brief_then(_on_join))
+	_code.text_submitted.connect(func(_t): _brief_then(_on_join))
 	_code.text_changed.connect(_on_code_changed)
 	$Main/QuitButton.pressed.connect(func(): get_tree().quit())
 	_start_btn.pressed.connect(_on_start)
@@ -115,7 +116,7 @@ func _ready() -> void:
 	row.move_child(emblem, 0)
 	title.text = "LAST LIGHT"
 	var pitch := Label.new()
-	pitch.text = "Online co-op for 2  ·  harvest dying worlds  ·  bank it before the tide  ·  shield the sun"
+	pitch.text = "Online co-op for 2  ·  harvest dying worlds  ·  race the rising sea  ·  shield the sun"
 	pitch.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pitch.add_theme_font_size_override("font_size", 16)
 	pitch.add_theme_color_override("font_color", Color(1, 0.85, 0.6, 0.85))
@@ -127,6 +128,13 @@ func _ready() -> void:
 	sb.add_theme_font_size_override("font_size", 22)
 	$Main.add_child(sb)
 	$Main.move_child(sb, $Main/QuitButton.get_index())
+	var how := Button.new()
+	how.text = "How to play"
+	how.custom_minimum_size = sb.custom_minimum_size
+	how.add_theme_font_size_override("font_size", 22)
+	how.pressed.connect(func(): _brief_then(func(): _host_btn.grab_focus(), true))
+	$Main.add_child(how)
+	$Main.move_child(how, sb.get_index())
 	_settings = SettingsPanel.new()
 	add_child(_settings)
 	sb.pressed.connect(_settings.open)
@@ -145,6 +153,18 @@ func _ready() -> void:
 	Game.menu_message = ""
 	_show_main()
 	_host_btn.grab_focus()
+
+
+func _brief_then(then: Callable, force := false) -> void:
+	if Settings.briefed and not force:
+		then.call()
+		return
+	var b := Briefing.new()
+	add_child(b)
+	b.finished.connect(func():
+		Settings.briefed = true
+		Settings.save()
+		then.call())
 
 
 func _show_main() -> void:

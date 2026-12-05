@@ -3,18 +3,25 @@ class_name Upgrades
 ## Numbers come from docs/BALANCE.md. Everything reads Game state, which the
 ## host owns and mirrors to the guest, so both sides compute the same values.
 
-const MAX_LEVEL := 3
 
 const NORMAL := {
 	"backpack": { "name": "Backpack", "levels": [
-		{ "wood": 6, "stone": 4 }, { "gold": 6, "scrap": 4 }, { "iron": 6, "crystal": 4 }],
-		"desc": ["+3 backpack slots", "+3 backpack slots", "+3 backpack slots"] },
-	"harvest": { "name": "Harvest speed", "levels": [
-		{ "stone": 6, "scrap": 3 }, { "gold": 6, "stone": 4 }, { "iron": 6, "gold": 4 }],
-		"desc": ["Swing 25% faster", "Swing 25% faster", "Swing 25% faster"] },
+		{ "wood": 6, "stone": 4 }, { "gold": 6, "scrap": 4 }, { "iron": 6, "crystal": 4 },
+		{ "crystal": 8, "gold": 6 }, { "crystal": 12, "iron": 8 }],
+		"desc": ["+3 backpack slots", "+3 backpack slots", "+3 backpack slots", "+4 backpack slots", "+4 backpack slots"] },
+	"harvest": { "name": "Mining speed", "levels": [
+		{ "stone": 6, "scrap": 3 }, { "gold": 6, "stone": 4 }, { "iron": 6, "gold": 4 },
+		{ "crystal": 8, "iron": 4 }, { "crystal": 12, "gold": 6 }],
+		"desc": ["Swing 25% faster", "Swing 25% faster", "Swing 25% faster", "Swing 25% faster", "Swing 25% faster"] },
+	"fortune": { "name": "Fortune", "levels": [
+		{ "wood": 6, "scrap": 4 }, { "gold": 6, "stone": 6 }, { "iron": 8, "gold": 4 },
+		{ "crystal": 8, "iron": 6 }, { "crystal": 12, "gold": 8 }],
+		"desc": ["+20% items from every hit", "+20% items from every hit", "+20% items from every hit",
+			"+20% items from every hit", "+20% items from every hit"] },
 	"move": { "name": "Move speed", "levels": [
-		{ "wood": 5, "scrap": 3 }, { "gold": 5, "wood": 5 }, { "crystal": 5, "iron": 4 }],
-		"desc": ["Walk 10% faster", "Walk 10% faster", "Walk 10% faster"] },
+		{ "wood": 5, "scrap": 3 }, { "gold": 5, "wood": 5 }, { "crystal": 5, "iron": 4 },
+		{ "iron": 8, "gold": 6 }, { "crystal": 10, "iron": 6 }],
+		"desc": ["Walk 10% faster", "Walk 10% faster", "Walk 10% faster", "Walk 10% faster", "Walk 10% faster"] },
 	"tank": { "name": "Oxygen tank", "levels": [
 		{ "scrap": 5, "stone": 3 }, { "iron": 6, "scrap": 4 }, { "crystal": 6, "iron": 4 }],
 		"desc": ["Shared tank +25%", "Shared tank +25%", "Shared tank +25%"] },
@@ -55,9 +62,13 @@ static func has(risky_id: String) -> bool:
 	return bool(Game.risky.get(risky_id, false))
 
 
+static func max_level(id: String) -> int:
+	return NORMAL[id].levels.size()
+
+
 static func next_cost(id: String) -> Dictionary:
 	var l := level(id)
-	return NORMAL[id].levels[l] if l < MAX_LEVEL else {}
+	return NORMAL[id].levels[l] if l < max_level(id) else {}
 
 
 static func shield_cost() -> Dictionary:
@@ -67,7 +78,8 @@ static func shield_cost() -> Dictionary:
 # ------------------------------------------------------------------ effects
 
 static func pack_capacity() -> int:
-	return (8 + 3 * level("backpack")) * (2 if has("cargo") else 1)
+	var l := level("backpack")
+	return (8 + 3 * mini(l, 3) + 4 * maxi(l - 3, 0)) * (2 if has("cargo") else 1)
 
 
 ## Multiplier on swing rate (higher = faster).
@@ -93,7 +105,7 @@ const UNSTABLE_YIELD := 1.0
 
 
 static func yield_bonus() -> float:
-	return (0.5 if has("sail") else 0.0) + (UNSTABLE_YIELD if Game.unstable else 0.0)
+	return 0.2 * level("fortune") + (0.5 if has("sail") else 0.0) + (UNSTABLE_YIELD if Game.unstable else 0.0)
 
 
 ## Earth's sea rise (levels per second): the sun heats up over time, every shield

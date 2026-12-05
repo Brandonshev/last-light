@@ -118,8 +118,9 @@ func _workshop() -> void:
 		var row := _row()
 		var name_box := VBoxContainer.new()
 		name_box.custom_minimum_size = Vector2(250, 0)
-		name_box.add_child(_label("%s  %s" % [u.name, _pips(lvl)], 18))
-		name_box.add_child(_label(u.desc[lvl] if lvl < Upgrades.MAX_LEVEL else "Maxed out", 13, GREEN if lvl < Upgrades.MAX_LEVEL else Color(1, 1, 1, 0.5)))
+		var top := Upgrades.max_level(id)
+		name_box.add_child(_label("%s  %s" % [u.name, _pips(lvl, top)], 18))
+		name_box.add_child(_label(u.desc[lvl] if lvl < top else "Maxed out", 13, GREEN if lvl < top else Color(1, 1, 1, 0.5)))
 		row.add_child(name_box)
 		var cost := Upgrades.next_cost(id)
 		var cost_l := _label(_cost(cost) if not cost.is_empty() else "-", 14, GREEN if Game.can_afford(cost) else RED)
@@ -280,9 +281,9 @@ static func _cost(c: Dictionary) -> String:
 	return PlanetWorld.cost_text(c).trim_prefix("Build: ")
 
 
-func _pips(lvl: int) -> String:
+func _pips(lvl: int, top: int) -> String:
 	var s := ""
-	for i in Upgrades.MAX_LEVEL:
+	for i in top:
 		s += "[#]" if i < lvl else "[ ]"
 	return s
 

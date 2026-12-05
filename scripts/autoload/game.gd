@@ -284,7 +284,7 @@ func check_achievements(ctx := {}) -> Array:
 		"icebreaker": int(stats.get("ice_broken", 0)) >= 20,
 		"gold_rush": int(stats.get("banked_gold", 0)) >= 500,
 		"mad_scientist": risky.size() >= Upgrades.RISKY.size(),
-		"maxed": upgrades.values().any(func(l): return int(l) >= Upgrades.MAX_LEVEL),
+		"maxed": upgrades.keys().any(func(k): return Upgrades.NORMAL.has(k) and int(upgrades[k]) >= Upgrades.max_level(k)),
 		"sunkeeper": completed,
 		"unstable_run": bool(ctx.get("success", false)) and bool(ctx.get("unstable", false)),
 	}
@@ -298,12 +298,14 @@ func check_achievements(ctx := {}) -> Array:
 ## 0..100 across shield, upgrades, planets, achievements and cosmetics.
 func completion_breakdown() -> Array:
 	var up := 0
+	var up_max := 0
 	for id in Upgrades.NORMAL:
-		up += mini(Upgrades.level(id), Upgrades.MAX_LEVEL)
+		up += mini(Upgrades.level(id), Upgrades.max_level(id))
+		up_max += Upgrades.max_level(id)
 	var cos := Cosmetics.unlock_counts()
 	return [
 		["Sun shield segments", shield, Upgrades.SHIELD_SEGMENTS],
-		["Upgrade levels", up, Upgrades.NORMAL.size() * Upgrades.MAX_LEVEL],
+		["Upgrade levels", up, up_max],
 		["Worlds visited", visited.size(), Planets.ORDER.size()],
 		["Achievements", achievements.size(), Cosmetics.ACHIEVEMENTS.size()],
 		["Cosmetics unlocked", cos.x, cos.y],

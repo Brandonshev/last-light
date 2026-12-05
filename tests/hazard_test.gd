@@ -15,6 +15,7 @@ func _initialize() -> void:
 	await _test_glacis()
 	await _test_mire()
 	await _test_jump()
+	await _test_harvest_ahead()
 	print("RESULT: %s (%d failures)" % ["ALL PASS" if _fails == 0 else "FAILED", _fails])
 	quit(0 if _fails == 0 else 1)
 
@@ -146,4 +147,18 @@ func _test_jump() -> void:
 		var step: Vector3 = w.cell_center(pair[1]) - from
 		_check(w.cell_at(w.try_move(from, step)) == pair[0], "jump: walking can't climb a 2-level cliff")
 		_check(w.cell_at(w.try_move(from, step, 2)) == pair[1], "jump: a jump clears it")
+	await _unload(s)
+
+
+## Walking past a node sideways doesn't harvest it; walking into it does.
+func _test_harvest_ahead() -> void:
+	var s = await _load("earth")
+	var n: Dictionary = {}
+	for x in s.world.nodes:
+		if n.is_empty() and not x.locked:
+			n = x
+	var p: Vector3 = n.pos + Vector3(0.8, 0, 0)        # standing just east of it
+	_check(s._nearest_node(p, 2.0, Vector2(-1, 0)).get("id", -1) == n.id, "harvest: walking into a node picks it")
+	_check(s._nearest_node(p, 2.0, Vector2(0, 1)).get("id", -1) != n.id, "harvest: walking past it sideways skips it")
+	_check(s._nearest_node(p, 2.0).get("id", -1) == n.id, "harvest: standing still next to it picks it")
 	await _unload(s)

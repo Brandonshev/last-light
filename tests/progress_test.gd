@@ -35,6 +35,11 @@ func _test_effects() -> void:
 	_check(is_equal_approx(U.harvest_mult(), 1.25), "harvest L1 = 1.25x")
 	_check(is_equal_approx(U.move_mult(), 1.3), "move L3 = 1.3x")
 	_check(is_equal_approx(U.oxygen_max(), 125.0), "tank L1 = 125")
+	game.upgrades = { "backpack": 5, "fortune": 3 }
+	_check(game.pack_capacity == 25, "backpack L5 holds 25 (3+3+3+4+4 extra)")
+	_check(is_equal_approx(U.yield_bonus(), 0.6), "fortune L3 = +60% items per hit")
+	_check(U.next_cost("fortune") == U.NORMAL.fortune.levels[3] and U.max_level("fortune") == 5, "fortune goes to level 5")
+	game.upgrades = { "backpack": 2, "harvest": 1, "move": 3, "tank": 1 }
 	game.risky = { "drills": true, "cargo": true, "sail": true, "pumps": true }
 	_check(game.pack_capacity == 28, "heavy cargo doubles the backpack (28)")
 	_check(is_equal_approx(U.harvest_mult(), 2.5), "overclocked drills double harvest speed")
@@ -145,7 +150,7 @@ func _test_cosmetics() -> void:
 	game.stats["ice_broken"] = 20
 	game.stats["banked_gold"] = 500
 	game.risky = { "drills": true, "cargo": true, "sail": true, "pumps": true }
-	game.upgrades = { "backpack": 3 }
+	game.upgrades = { "backpack": 5 }
 	game.visited = ["earth", "cinder", "glacis", "mire"]
 	game.ship_parts = { "engine": true, "hull": true, "antenna": true }
 	s.host_achievements({})
@@ -175,7 +180,7 @@ func _test_cosmetics() -> void:
 	var c: Vector2i = Cos.unlock_counts()
 	_check(c.x == c.y and c.y == 14, "all 14 cosmetics unlocked (%d/%d)" % [c.x, c.y])
 	var pct: float = game.completion_percent()
-	_check(absf(pct - 84.0) < 0.01, "completion 84%% with 3/15 upgrade levels (got %.1f)" % pct)
+	_check(absf(pct - 100.0 * (4.0 + 5.0 / 26.0) / 5.0) < 0.01, "completion with 5/26 upgrade levels (got %.1f)" % pct)
 	s.hud.logbook.toggle()
 	await process_frame
 	_check(s.hud.logbook.visible and s.hud.menu_open(), "logbook opens")

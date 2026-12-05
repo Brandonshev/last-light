@@ -515,7 +515,7 @@ func _host_harvest(delta: float) -> void:
 		var pack: Array = Game.packs.get(id, [])
 		if pack.size() >= Game.pack_capacity:
 			continue
-		var n := _nearest_node(targets[id], HARVEST_RANGE)
+		var n := _nearest_node(targets[id], HARVEST_RANGE, _inputs.get(id, Vector2.ZERO))
 		if n.is_empty():
 			continue
 		_swing_cd[id] = SWING_TIME / Upgrades.harvest_mult()
@@ -1145,11 +1145,15 @@ func _host_regrow() -> void:
 			_apply_regrow(n.id)
 
 
-func _nearest_node(p: Vector3, max_dist: float) -> Dictionary:
+## While walking, only nodes roughly ahead count: brushing past trees doesn't fill your pack.
+func _nearest_node(p: Vector3, max_dist: float, walk := Vector2.ZERO) -> Dictionary:
 	var best := {}
 	var best_d := max_dist
 	for n in world.nodes:
 		if not n.alive or n.locked or world.is_flooded(n.cell):
+			continue
+		var to := Vector2(n.pos.x - p.x, n.pos.z - p.z)
+		if walk.length() > 0.1 and to.length() > 0.01 and walk.normalized().dot(to.normalized()) < 0.5:
 			continue
 		var d := flat_dist(p, n.pos)
 		if d < best_d:

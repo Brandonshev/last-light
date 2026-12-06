@@ -10,6 +10,7 @@ About 25-30 minutes to reach the moon, then a hard factory act on top.
 WHAT'S IN THIS ZIP
   Last Light.app     macOS (Apple Silicon and Intel, macOS 11 or later)
   Last Light.exe     Windows 10/11 (64-bit)
+  Last Light.pck     game data for Windows (keep it next to the .exe)
   README.txt         this file
 
 ------------------------------------------------------------------
@@ -37,8 +38,11 @@ Last resort, if macOS says the app "is damaged" or still won't open:
 On first launch macOS may ask to allow incoming network connections. Click
 Allow (this is only used for the direct-IP fallback below).
 
-WINDOWS: double-click "Last Light.exe". If SmartScreen appears, click
-"More info" then "Run anyway".
+WINDOWS: unzip the whole folder first (don't run it from inside the zip),
+then double-click "Last Light.exe". If SmartScreen appears, click
+"More info" then "Run anyway". The game isn't code-signed, so some
+antivirus tools may flag it by mistake; allow it or restore it from
+quarantine.
 
 ------------------------------------------------------------------
 PLAYING TOGETHER

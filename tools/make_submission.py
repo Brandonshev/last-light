@@ -23,7 +23,7 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         zi.external_attr = info.external_attr
         zi.compress_type = zipfile.ZIP_DEFLATED
         z.writestr(zi, mac.read(info.filename))
-    for src, name, mode in [(os.path.join(builds, "windows/LastLight.exe"), "Last Light.exe", 0o100755), ("README.txt", "README.txt", 0o100644)]:
+    for src, name, mode in [(os.path.join(builds, "windows/Last Light.exe"), "Last Light.exe", 0o100755), (os.path.join(builds, "windows/Last Light.pck"), "Last Light.pck", 0o100644), ("README.txt", "README.txt", 0o100644)]:
         zi = zipfile.ZipInfo.from_file(os.path.join(root, src), name)
         zi.create_system = 3
         zi.external_attr = mode << 16

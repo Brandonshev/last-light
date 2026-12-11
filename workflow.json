@@ -1,0 +1,14 @@
+{
+  "id": "last-light",
+  "name": "last-light",
+  "kind": "app",
+  "runsOn": "mac",
+  "repo": "Brandonshev/last-light",
+  "emits": [],
+  "listens": [],
+  "settings": {
+    "type": "object",
+    "properties": {}
+  },
+  "risk": {}
+}
